@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify-Style Music Player — Interactive UI/UX Prototype</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-base: #121212;
+      --bg-elevated: #181818;
+      --bg-card: #282828;
+      --accent: #1DB954;
+      --lyrics-card-bg: #1e3a2f;
+      --text-primary: #FFFFFF;
+      --text-secondary: #B3B3B3;
+      --play-btn-bg: #FFFFFF;
+      --play-btn-fg: #121212;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #08080A;
+      color: var(--text-primary);
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    .phone-frame {
+      background: linear-gradient(180deg, var(--accent-glow, #1f3326) 0%, #121212 38%, #121212 100%);
+      box-shadow: 0 32px 96px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
+
+    .album-art {
+      background: linear-gradient(135deg, #2b2b2b 0%, #181818 55%, var(--accent-deep, #143320) 100%);
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65);
+    }
+
+    .mini-art {
+      background: linear-gradient(135deg, #2b2b2b 0%, var(--accent-deep, #143320) 100%);
+    }
+
+    /* Spotify-style thin scrub bar */
+    .scrub-track {
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.22);
+      position: relative;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .scrub-track:hover {
+      height: 5px;
+    }
+    .scrub-fill {
+      height: 100%;
+      border-radius: 9999px;
+      background: var(--text-primary);
+      position: relative;
+      transition: background 0.15s ease;
+    }
+    .scrub-track:hover .scrub-fill {
+      background: var(--accent);
+    }
+    .scrub-thumb {
+      position: absolute;
+      right: -6px;
+      top: 50%;
+      transform: translateY(-50%) scale(0.9);
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #FFFFFF;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+      transition: transform 0.12s ease;
+    }
+    .scrub-track:hover .scrub-thumb {
+      transform: translateY(-50%) scale(1.15);
+    }
+
+    .play-main-btn {
+      background-color: var(--play-btn-bg);
+      color: var(--play-btn-fg);
+      transition: transform 0.12s ease, background-color 0.2s ease, color 0.2s ease;
+    }
+    .play-main-btn:active {
+      transform: scale(0.93);
+    }
+
+    .lyrics-card {
+      background-color: var(--lyrics-card-bg);
+      transition: background-color 0.25s ease, height 0.25s ease;
+    }
+
+    .lyric-line-btn {
+      transition: color 0.18s ease, opacity 0.18s ease, transform 0.12s ease;
+    }
+    .lyric-line-btn:active {
+      transform: scale(0.98);
+    }
+
+    /* Scrollbars */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .thin-scroll::-webkit-scrollbar { width: 4px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 4px; }
+
+    /* Panel toggle pills */
+    .cfg-btn {
+      padding: 6px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #222222;
+      color: #B3B3B3;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .cfg-btn:hover {
+      background: #2d2d2d;
+      color: #FFFFFF;
+    }
+    .cfg-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #121212;
+    }
+
+    /* View fade */
+    .view-panel {
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+  </style>
+</head>
+<body class="min-h-screen w-full flex flex-col items-center justify-start py-6 px-4 gap-6">
+
+  <!-- Top Controls Header -->
+  <header class="w-full max-w-5xl flex flex-col gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full" style="background: var(--accent);"></span>
+          <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">Spotify-Style Music Player Prototype</h1>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#282828] text-[#B3B3B3]">com.fuad.musicplayer</span>
+        </div>
+        <p class="text-xs text-[#B3B3B3] mt-0.5">Interactive Spotify mobile layout mapped to your Expo / React Native app. Switch views, tap lyrics, or tweak the controls to update the Copilot prompt.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="topNavNowPlaying" class="cfg-btn active">Now Playing</button>
+        <button id="topNavLibrary" class="cfg-btn">Your Library</button>
+        <button id="topNavSearchLyrics" class="cfg-btn">Search Lyrics</button>
+      </div>
+    </div>
+
+    <!-- Customization Strip -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#181818] border border-white/10 rounded-2xl p-3.5">
+      <!-- Accent Theme -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#B3B3B3]">Accent Theme</span>
+        <div class="flex flex-wrap gap-1.5" id="themeGroup">
+          <button class="cfg-btn active" data-theme="spotify">Spotify Green</button>
+          <button class="cfg-btn" data-theme="emerald">Midnight Emerald</button>
+          <button class="cfg-btn" data-theme="mono">Monochrome</button>
+        </div>
+      </div>
+
+      <!-- Play Button Style -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#B3B3B3]">Play Button Style</span>
+        <div class="flex flex-wrap gap-1.5" id="playStyleGroup">
+          <button class="cfg-btn active" data-play="white">Classic White</button>
+          <button class="cfg-btn" data-play="green">Accent Green</button>
+        </div>
+      </div>
+
+      <!-- Lyrics Card Style -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#B3B3B3]">Lyrics Card Style</span>
+        <div class="flex flex-wrap gap-1.5" id="lyricsStyleGroup">
+          <button class="cfg-btn active" data-lyrics="tinted">Tinted Full Card</button>
+          <button class="cfg-btn" data-lyrics="minimal">Inline Minimal</button>
+        </div>
+      </div>
+
+      <!-- Idle Status Label -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#B3B3B3]">Idle Status Label</span>
+        <div class="flex flex-wrap gap-1.5" id="statusLabelGroup">
+          <button class="cfg-btn active" data-label="Ready">Ready</button>
+          <button class="cfg-btn" data-label="Offline">Offline</button>
+          <button class="cfg-btn" data-label="Idle">Idle</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="w-full max-w-5xl flex flex-col lg:flex-row items-center lg:items-start justify-center gap-7">
+
+    <!-- PHONE FRAME -->
+    <div id="phoneFrame" class="phone-frame relative w-full max-w-[385px] h-[780px] rounded-[44px] overflow-hidden flex flex-col select-none shrink-0 border-[6px] border-[#1F1F24]">
+
+      <!-- Simulated Status Bar -->
+      <div class="relative z-20 h-9 px-6 flex items-center justify-between text-[11px] font-semibold text-white/85 shrink-0">
+        <span>4:48</span>
+        <div class="w-24 h-5 rounded-full bg-black/80"></div>
+        <span class="flex items-center gap-1.5">
+          <span>LTE</span>
+          <span class="inline-block w-4 h-2.5 border border-white/70 rounded-[3px] relative">
+            <span class="absolute inset-[1.5px] rounded-[1px]" style="background: var(--accent);"></span>
+          </span>
+        </span>
+      </div>
+
+      <!-- VIEW 1: NOW PLAYING -->
+      <div id="viewNowPlaying" class="view-panel relative z-10 flex-1 flex flex-col px-5 pb-4 overflow-hidden">
+
+        <!-- 1. Top Bar -->
+        <div class="h-12 flex items-center justify-between shrink-0 mt-1">
+          <button id="npChevronBtn" class="w-9 h-9 -ml-2 rounded-full flex items-center justify-center text-white hover:bg-white/10 transition cursor-pointer" title="Open Library">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+
+          <div class="flex flex-col items-center text-center min-w-0 px-2">
+            <span class="text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/70">Playing from phone storage</span>
+            <span class="text-[12px] font-bold text-white truncate">Local Tracks</span>
+          </div>
+
+          <button id="npMenuBtn" class="w-9 h-9 -mr-2 rounded-full flex items-center justify-center text-white hover:bg-white/10 transition cursor-pointer" title="Track Menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
+        </div>
+
+        <!-- 2. Compact Track Header Row -->
+        <div class="flex items-center gap-3 mt-2 mb-3 shrink-0">
+          <div class="album-art w-14 h-14 rounded-lg flex items-center justify-center relative overflow-hidden shrink-0">
+            <div class="absolute inset-0 opacity-25" style="background: radial-gradient(circle at 30% 25%, var(--accent), transparent 65%);"></div>
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="text-white/90 relative z-10">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+          </div>
+
+          <button id="editTitleBtn" class="min-w-0 flex-1 text-left cursor-pointer group" title="Tap to edit metadata">
+            <h2 id="nowTitle" class="text-[18px] font-extrabold tracking-tight text-white truncate group-hover:underline">Midnight Rain</h2>
+            <p id="nowArtist" class="text-[12.5px] font-medium text-[#B3B3B3] truncate">Phone storage</p>
+            <p id="nowAlbum" class="text-[11px] font-medium text-white/45 truncate">Local Sessions</p>
+          </button>
+
+          <button id="likeBtn" class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:bg-white/10 transition cursor-pointer" title="Toggle Favorite">
+            <svg id="likeIcon" width="22" height="22" viewBox="0 0 24 24" fill="var(--accent)" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          </button>
+        </div>
+
+        <!-- 3. MIDDLE: Synced Lyrics Stage (flex-1) -->
+        <div id="lyricsCard" class="lyrics-card flex-1 min-h-0 w-full rounded-2xl p-4 flex flex-col gap-2.5 overflow-hidden">
+          <div class="flex items-center justify-between shrink-0">
+            <span class="text-[12px] font-extrabold uppercase tracking-wider text-white/85">Lyrics</span>
+            <button id="expandLyricsBtn" class="h-6 px-2.5 rounded-full bg-black/25 hover:bg-black/40 text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer">
+              Search Lyrics
+            </button>
+          </div>
+          <div id="lyricsList" class="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto no-scrollbar py-8 scroll-smooth">
+            <!-- Synced lyrics lines rendered by JS -->
+          </div>
+        </div>
+
+        <!-- 4. Bottom Controls -->
+        <div class="shrink-0 mt-3">
+          <!-- Progress Bar -->
+          <div>
+            <div id="scrubTrack" class="scrub-track w-full">
+              <div id="scrubFill" class="scrub-fill" style="width: 28%;">
+                <div class="scrub-thumb"></div>
+              </div>
+            </div>
+            <div class="flex items-center justify-between mt-2 text-[11px] font-medium text-[#B3B3B3]">
+              <span id="currentTimeText">0:42</span>
+              <span id="durationTimeText">2:30</span>
+            </div>
+          </div>
+
+          <!-- Spotify Transport Row -->
+          <div class="flex items-center justify-between mt-2 px-1">
+            <button id="shuffleBtn" class="w-10 h-10 rounded-full flex items-center justify-center text-[#B3B3B3] hover:text-white transition cursor-pointer" title="Shuffle">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
+
+            <button id="prevTrackBtn" class="w-12 h-12 rounded-full flex items-center justify-center text-white hover:bg-white/10 transition cursor-pointer" title="Previous">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="4" width="2.5" height="16" rx="1"/></svg>
+            </button>
+
+            <button id="playPauseBtn" class="play-main-btn w-[62px] h-[62px] rounded-full flex items-center justify-center shadow-lg cursor-pointer" title="Play / Pause">
+              <svg id="playPauseIcon" width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            </button>
+
+            <button id="nextTrackBtn" class="w-12 h-12 rounded-full flex items-center justify-center text-white hover:bg-white/10 transition cursor-pointer" title="Next">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="4" width="2.5" height="16" rx="1"/></svg>
+            </button>
+
+            <button id="repeatBtn" class="w-10 h-10 rounded-full flex items-center justify-center text-[#B3B3B3] hover:text-white transition cursor-pointer" title="Repeat">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+          </div>
+
+          <!-- Compact Bottom Action Strip -->
+          <div class="flex items-center justify-between mt-3 px-1">
+            <div class="flex items-center gap-1.5 text-[11px] font-bold" style="color: var(--accent);">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              <span id="offlineStatusText">Saved Offline</span>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <button id="openSearchFromBar" class="text-[11px] font-bold text-[#B3B3B3] hover:text-white flex items-center gap-1 transition cursor-pointer" title="Search Lyrics">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <span>Lyrics</span>
+              </button>
+              <button id="queueBadgeBtn" class="text-[11px] font-bold text-[#B3B3B3] hover:text-white flex items-center gap-1 transition cursor-pointer" title="View Queue in Library">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                <span id="queueCountText">1</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- VIEW 2: YOUR LIBRARY (Spotify-style Tracks Drawer) -->
+      <div id="viewLibrary" class="view-panel hidden relative z-10 flex-1 flex flex-col bg-[#121212] overflow-hidden">
+        <!-- Library Header -->
+        <div class="px-4 pt-2 pb-2 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full flex items-center justify-center font-black text-xs text-[#121212]" style="background: var(--accent);">F</div>
+            <h2 class="text-[22px] font-extrabold text-white tracking-tight">Your Library</h2>
+          </div>
+          <button id="closeLibraryBtn" class="w-8 h-8 rounded-full bg-[#282828] text-white text-sm flex items-center justify-center hover:bg-[#333] cursor-pointer" title="Back to Now Playing">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+          </button>
+        </div>
+
+        <!-- Search Input -->
+        <div class="px-4 mb-2.5 shrink-0">
+          <div class="h-9 rounded-lg bg-[#282828] flex items-center px-3 gap-2">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B3B3B3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="trackSearchInput" type="text" placeholder="Search in local tracks" class="flex-1 bg-transparent text-xs text-white placeholder-[#B3B3B3] outline-none" />
+          </div>
+        </div>
+
+        <!-- Scan Phone Audio Row -->
+        <div class="px-4 mb-2.5 flex flex-wrap items-center gap-2 shrink-0">
+          <button id="scanBtn" class="h-7 px-3 rounded-full text-[10.5px] font-extrabold text-[#121212] cursor-pointer transition hover:opacity-90" style="background: var(--accent);">
+            Scan Phone Audio
+          </button>
+          <span id="scanStatusText" class="text-[11px] font-semibold text-[#B3B3B3]">5 found</span>
+          <button id="openSettingsBtn" class="hidden h-7 px-2.5 rounded-full bg-[#FF9F68]/20 border border-[#FF9F68]/60 text-[#FF9F68] text-[10px] font-bold cursor-pointer">
+            Open Settings
+          </button>
+        </div>
+        <div class="px-4 mb-2.5 flex items-center gap-1.5 text-[10px] text-white/40 shrink-0">
+          <span>Demo state:</span>
+          <button id="simScanOk" class="underline hover:text-white cursor-pointer">5 found</button>
+          <span>·</span>
+          <button id="simScanBlocked" class="underline hover:text-[#FF9F68] cursor-pointer">Blocked in Settings</button>
+        </div>
+
+        <!-- Pill Filters -->
+        <div id="sortPills" class="px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          <button class="sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer bg-white text-[#121212]" data-sort="All">All</button>
+          <button class="sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer bg-[#282828] text-white" data-sort="Last Played">Last Played</button>
+          <button class="sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer bg-[#282828] text-white" data-sort="Last Modified">Last Modified</button>
+          <button class="sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer bg-[#282828] text-white" data-sort="Newest">Newest</button>
+          <button class="sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer bg-[#282828] text-white" data-sort="Artist">Artist</button>
+        </div>
+
+        <!-- Active Artist Filter Pill -->
+        <div class="px-4 shrink-0">
+          <button id="artistFilterPill" class="hidden h-7 px-2.5 mb-2 rounded-full text-[10.5px] font-bold bg-[#1DB954]/15 border border-[#1DB954]/50 text-[#1DB954] cursor-pointer">
+            Artist: <span id="artistFilterName"></span> ×
+          </button>
+        </div>
+
+        <!-- Track Rows (Non-nested sibling controls) -->
+        <div id="libraryTrackList" class="flex-1 overflow-y-auto thin-scroll px-3 pb-24 flex flex-col gap-1">
+          <!-- Rendered by JS -->
+        </div>
+
+        <!-- Spotify Pinned Mini-Player -->
+        <div id="miniPlayer" class="absolute bottom-3 left-2.5 right-2.5 h-14 rounded-lg bg-[#282828] border border-white/10 shadow-2xl px-2 flex items-center gap-2.5 cursor-pointer">
+          <div class="mini-art w-10 h-10 rounded-md flex items-center justify-center shrink-0">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <div class="flex-1 min-w-0">
+            <p id="miniTitle" class="text-[12.5px] font-bold text-white truncate">Midnight Rain</p>
+            <p id="miniArtist" class="text-[10.5px] text-[#B3B3B3] truncate">Phone storage</p>
+          </div>
+          <button id="miniPlayBtn" class="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/10 cursor-pointer shrink-0" title="Play / Pause">
+            <svg id="miniPlayIcon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <div class="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-white/15 overflow-hidden">
+            <div id="miniProgress" class="h-full bg-white" style="width: 28%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 3: SEARCH LYRICS (Spotify-style full sheet) -->
+      <div id="viewSearchLyrics" class="view-panel hidden absolute inset-0 z-30 bg-[#121212] flex flex-col pt-10 px-4 pb-5">
+        <div class="flex items-center justify-between mb-3 shrink-0">
+          <button id="closeSearchLyricsBtn" class="text-xs font-bold text-[#B3B3B3] hover:text-white flex items-center gap-1 cursor-pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            <span>Back</span>
+          </button>
+          <span class="text-sm font-extrabold text-white">Search Lyrics</span>
+          <span class="w-12"></span>
+        </div>
+
+        <div class="flex items-center gap-2 mb-3 shrink-0">
+          <input id="lyricSearchInput" type="text" value="Midnight Rain — Phone storage" class="flex-1 h-10 rounded-lg bg-[#282828] px-3 text-xs text-white outline-none focus:ring-1 focus:ring-[#1DB954]" />
+          <button id="runLyricSearchBtn" class="h-10 px-4 rounded-full text-xs font-extrabold text-[#121212] cursor-pointer" style="background: var(--accent);">Search</button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto thin-scroll flex flex-col gap-2 pr-0.5">
+          <p class="text-[10.5px] font-bold uppercase tracking-wider text-[#B3B3B3]">LRCLIB Matches</p>
+          <div id="lyricResultsList" class="flex flex-col gap-1.5"></div>
+
+          <div class="mt-3 pt-3 border-t border-white/10">
+            <p class="text-[12px] font-extrabold text-white mb-1.5">Paste Lyrics (LRC or Plain)</p>
+            <textarea id="pasteLyricsInput" placeholder="[00:12.00] Paste synced or plain lyrics here..." class="w-full h-28 rounded-xl bg-[#181818] border border-white/10 p-3 text-xs text-white placeholder-[#777] outline-none resize-none"></textarea>
+            <div class="flex justify-end mt-2">
+              <button id="savePastedLyricsBtn" class="h-9 px-5 rounded-full text-xs font-extrabold text-[#121212] cursor-pointer" style="background: var(--accent);">Save Offline</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NOW PLAYING OPTIONS SHEET (from `...` menu) -->
+      <div id="optionsSheet" class="hidden absolute inset-0 z-40 bg-black/70 flex flex-col justify-end">
+        <div class="bg-[#282828] rounded-t-3xl p-5 flex flex-col gap-2">
+          <div class="w-10 h-1 rounded-full bg-white/25 mx-auto mb-2"></div>
+          <p id="sheetTrackTitle" class="text-sm font-extrabold text-white truncate">Midnight Rain</p>
+          <p id="sheetTrackArtist" class="text-xs text-[#B3B3B3] mb-2 truncate">Phone storage</p>
+
+          <button id="sheetSearchLyricsBtn" class="w-full py-3 px-3 rounded-xl hover:bg-white/10 text-left text-sm font-bold text-white flex items-center gap-3 cursor-pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            Search Lyrics
+          </button>
+          <button id="sheetEditMetaBtn" class="w-full py-3 px-3 rounded-xl hover:bg-white/10 text-left text-sm font-bold text-white flex items-center gap-3 cursor-pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            Edit Track Metadata
+          </button>
+          <button id="sheetCloseBtn" class="w-full py-2.5 mt-1 rounded-full bg-white/10 text-xs font-bold text-white cursor-pointer">Cancel</button>
+        </div>
+      </div>
+
+      <!-- EDIT METADATA MODAL -->
+      <div id="editMetaModal" class="hidden absolute inset-0 z-50 bg-black/75 flex items-center justify-center px-5">
+        <div class="w-full bg-[#282828] rounded-2xl p-4 border border-white/10">
+          <h3 class="text-base font-extrabold text-white mb-3">Edit Track Details</h3>
+          <input id="editTitleInput" type="text" placeholder="Song title" class="w-full h-10 rounded-lg bg-[#181818] px-3 text-xs text-white mb-2.5 outline-none" />
+          <input id="editArtistInput" type="text" placeholder="Artist name" class="w-full h-10 rounded-lg bg-[#181818] px-3 text-xs text-white mb-3 outline-none" />
+          <div class="flex justify-end gap-2">
+            <button id="cancelMetaBtn" class="h-9 px-4 rounded-full text-xs font-bold text-[#B3B3B3] hover:text-white cursor-pointer">Cancel</button>
+            <button id="saveMetaBtn" class="h-9 px-5 rounded-full text-xs font-extrabold text-[#121212] cursor-pointer" style="background: var(--accent);">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtle Toast -->
+      <div id="phoneToast" class="pointer-events-none opacity-0 transition-opacity duration-200 absolute bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-white text-[#121212] text-[11px] font-extrabold shadow-xl whitespace-nowrap">
+        Saved
+      </div>
+    </div>
+
+    <!-- RIGHT PANEL: LIVE GITHUB COPILOT PROMPT -->
+    <section class="w-full max-w-[445px] flex flex-col gap-3">
+      <div class="bg-[#181818] border border-white/10 rounded-2xl p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-extrabold text-white">Live GitHub Copilot Prompt</h2>
+            <p class="text-[11px] text-[#B3B3B3] mt-0.5">Auto-updates from your Spotify UI options.</p>
+          </div>
+          <button id="copyPromptBtn" class="h-8 px-4 rounded-full text-[#121212] text-xs font-extrabold transition cursor-pointer shrink-0 hover:opacity-90" style="background: var(--accent);">
+            Copy Prompt
+          </button>
+        </div>
+
+        <textarea id="copilotPromptBox" readonly rows="20" class="w-full rounded-xl bg-[#121212] border border-white/10 p-3 text-[11px] leading-relaxed font-mono text-white/85 outline-none resize-none thin-scroll"></textarea>
+
+        <div class="flex flex-wrap gap-1.5 text-[10.5px] text-[#B3B3B3]">
+          <span class="px-2 py-0.5 rounded-full bg-[#282828]">✓ Spotify #121212 UI</span>
+          <span class="px-2 py-0.5 rounded-full bg-[#282828]">✓ Mini-player in Library</span>
+          <span class="px-2 py-0.5 rounded-full bg-[#282828]">✓ Scan fixes included</span>
+        </div>
+      </div>
+
+      <div class="bg-[#181818] border border-white/10 rounded-2xl p-4 text-xs text-[#B3B3B3] leading-relaxed">
+        <p class="font-bold text-white mb-1.5">Try these interactions</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li>Click the <span class="text-white font-medium">chevron down (⌄)</span> on Now Playing to open <span class="text-white font-medium">Your Library</span> with the pinned Mini-Player.</li>
+          <li>Tap any line inside the tinted <span class="text-white font-medium">Lyrics card</span> to seek, or press <span class="text-white font-medium">Expand</span>.</li>
+          <li>Tap <span class="text-white font-medium">···</span> on Now Playing to open Search Lyrics or Edit Metadata.</li>
+          <li>Inside Library, click <span class="text-[#FF9F68] font-medium">Blocked in Settings</span> to preview the <span class="text-white font-medium">Open Settings</span> recovery button.</li>
+        </ul>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    const TRACKS = [
+      { id: 't1', title: 'Midnight Rain', artist: 'Phone storage', album: 'Local Sessions', duration: 150, modifiedAt: 1735000000, addedAt: 1734900000, lastPlayed: 1735010000 },
+      { id: 't2', title: 'City Lights Demo', artist: 'Fuad Beats', album: 'Late Drafts', duration: 184, modifiedAt: 1734950000, addedAt: 1734800000, lastPlayed: 1734980000 },
+      { id: 't3', title: 'Rainy Window Loop', artist: 'Lo-Fi Archive', album: 'Quiet Hours', duration: 132, modifiedAt: 1734850000, addedAt: 1734950000, lastPlayed: 1734920000 },
+      { id: 't4', title: 'Echoes on Platform 4', artist: 'Phone storage', album: 'Voice Memos', duration: 205, modifiedAt: 1734750000, addedAt: 1734700000, lastPlayed: 1734850000 },
+      { id: 't5', title: 'After Hours Synth', artist: 'Fuad Beats', album: 'Sketches', duration: 168, modifiedAt: 1734990000, addedAt: 1734980000, lastPlayed: 1734970000 },
+    ];
+
+    const LYRICS = [
+      { time: 0,   text: 'City hum fades out past the window pane' },
+      { time: 18,  text: 'Neon reflections ripple through the rain' },
+      { time: 36,  text: 'Headphones on, keeping all the noise away' },
+      { time: 54,  text: 'Every quiet chord finds a way to stay' },
+      { time: 72,  text: 'Counting down the streetlights one by one' },
+      { time: 92,  text: 'Midnight turns to silver when the night is done' },
+      { time: 112, text: 'Save this moment offline in the dark' },
+      { time: 130, text: 'Playing back the memory like a spark' },
+    ];
+
+    const LRCLIB_RESULTS = [
+      { id: 'r1', trackName: 'Midnight Rain', artistName: 'Local Sessions', synced: true },
+      { id: 'r2', trackName: 'Midnight Rain (Acoustic)', artistName: 'Studio Archive', synced: false },
+      { id: 'r3', trackName: 'Midnight Rain - Demo', artistName: 'Fuad Beats', synced: true },
+    ];
+
+    const state = {
+      tracks: [...TRACKS],
+      currentTrackId: 't1',
+      queue: ['t2'],
+      currentTime: 42,
+      isPlaying: true,
+      liked: true,
+      shuffle: false,
+      repeat: false,
+      lyricSource: 'Saved Offline',
+      lyricsExpanded: false,
+      activeView: 'nowPlaying', // nowPlaying | library | searchLyrics
+      sort: 'All',
+      artistFilter: '',
+      trackQuery: '',
+      scanBlocked: false,
+      // Customization controls
+      theme: 'spotify',      // spotify | emerald | mono
+      playStyle: 'white',    // white | green
+      lyricsStyle: 'tinted', // tinted | minimal
+      statusLabel: 'Ready',  // Ready | Offline | Idle
+    };
+
+    function formatTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function getCurrentTrack() {
+      return state.tracks.find((t) => t.id === state.currentTrackId) || state.tracks[0];
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('phoneToast');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 1500);
+    }
+
+    function applyConfig() {
+      const root = document.documentElement;
+      if (state.theme === 'spotify') {
+        root.style.setProperty('--accent', '#1DB954');
+        root.style.setProperty('--accent-glow', '#1c3b27');
+        root.style.setProperty('--accent-deep', '#12351f');
+        root.style.setProperty('--lyrics-card-bg', state.lyricsStyle === 'tinted' ? '#1e3a2f' : '#181818');
+      } else if (state.theme === 'emerald') {
+        root.style.setProperty('--accent', '#10b981');
+        root.style.setProperty('--accent-glow', '#0f2e2b');
+        root.style.setProperty('--accent-deep', '#0b2623');
+        root.style.setProperty('--lyrics-card-bg', state.lyricsStyle === 'tinted' ? '#113330' : '#181818');
+      } else {
+        root.style.setProperty('--accent', '#FFFFFF');
+        root.style.setProperty('--accent-glow', '#262626');
+        root.style.setProperty('--accent-deep', '#1f1f1f');
+        root.style.setProperty('--lyrics-card-bg', state.lyricsStyle === 'tinted' ? '#242424' : '#181818');
+      }
+
+      if (state.playStyle === 'white') {
+        root.style.setProperty('--play-btn-bg', '#FFFFFF');
+        root.style.setProperty('--play-btn-fg', '#121212');
+      } else {
+        root.style.setProperty('--play-btn-bg', 'var(--accent)');
+        root.style.setProperty('--play-btn-fg', '#121212');
+      }
+
+      updateLikeIcon();
+      renderNowPlaying();
+      updateCopilotPrompt();
+    }
+
+    function switchView(view) {
+      state.activeView = view;
+      document.getElementById('viewNowPlaying').classList.toggle('hidden', view !== 'nowPlaying');
+      document.getElementById('viewLibrary').classList.toggle('hidden', view !== 'library');
+      document.getElementById('viewSearchLyrics').classList.toggle('hidden', view !== 'searchLyrics');
+
+      document.getElementById('topNavNowPlaying').classList.toggle('active', view === 'nowPlaying');
+      document.getElementById('topNavLibrary').classList.toggle('active', view === 'library');
+      document.getElementById('topNavSearchLyrics').classList.toggle('active', view === 'searchLyrics');
+
+      if (view === 'library') renderLibrary();
+      if (view === 'searchLyrics') renderLyricResults();
+    }
+
+    function updateLikeIcon() {
+      const icon = document.getElementById('likeIcon');
+      if (state.liked) {
+        icon.setAttribute('fill', 'var(--accent)');
+        icon.setAttribute('stroke', 'var(--accent)');
+      } else {
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', '#B3B3B3');
+      }
+    }
+
+    function renderPlayIcons() {
+      const pauseSvg = '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
+      const playSvg = '<polygon points="6 4 20 12 6 20 6 4"/>';
+      const markup = state.isPlaying ? pauseSvg : playSvg;
+      document.getElementById('playPauseIcon').innerHTML = markup;
+      document.getElementById('miniPlayIcon').innerHTML = markup;
+    }
+
+    function renderNowPlaying() {
+      const t = getCurrentTrack();
+      document.getElementById('nowTitle').textContent = t.title;
+      document.getElementById('nowArtist').textContent = t.artist;
+      document.getElementById('nowAlbum').textContent = t.album || 'Local Library';
+      document.getElementById('miniTitle').textContent = t.title;
+      document.getElementById('miniArtist').textContent = t.artist;
+      document.getElementById('sheetTrackTitle').textContent = t.title;
+      document.getElementById('sheetTrackArtist').textContent = t.artist;
+      document.getElementById('durationTimeText').textContent = formatTime(t.duration);
+      document.getElementById('queueCountText').textContent = String(state.queue.length);
+      document.getElementById('offlineStatusText').textContent = state.lyricSource || state.statusLabel;
+      renderPlayIcons();
+      updateProgressUI();
+    }
+
+    function updateProgressUI() {
+      const t = getCurrentTrack();
+      const ratio = t.duration > 0 ? Math.max(0, Math.min(1, state.currentTime / t.duration)) : 0;
+      document.getElementById('scrubFill').style.width = `${ratio * 100}%`;
+      document.getElementById('miniProgress').style.width = `${ratio * 100}%`;
+      document.getElementById('currentTimeText').textContent = formatTime(state.currentTime);
+      renderLyrics();
+    }
+
+    function renderLyrics() {
+      const list = document.getElementById('lyricsList');
+      let activeIdx = -1;
+      for (let i = 0; i < LYRICS.length; i += 1) {
+        if (state.currentTime >= LYRICS[i].time) activeIdx = i;
+        else break;
+      }
+
+      if (list.children.length !== LYRICS.length) {
+        list.innerHTML = '';
+        LYRICS.forEach((line) => {
+          const btn = document.createElement('button');
+          btn.className = 'lyric-line-btn w-full text-left text-[15px] font-extrabold leading-snug cursor-pointer';
+          btn.textContent = line.text;
+          btn.addEventListener('click', () => {
+            state.currentTime = line.time;
+            updateProgressUI();
+            showToast(`Seeked to ${formatTime(line.time)}`);
+          });
+          list.appendChild(btn);
+        });
+      }
+
+      Array.from(list.children).forEach((btn, idx) => {
+        if (idx === activeIdx) {
+          btn.style.color = '#FFFFFF';
+          btn.style.opacity = '1';
+          btn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } else if (idx < activeIdx) {
+          btn.style.color = '#FFFFFF';
+          btn.style.opacity = '0.35';
+        } else {
+          btn.style.color = state.lyricsStyle === 'minimal' ? '#B3B3B3' : '#FFFFFF';
+          btn.style.opacity = state.lyricsStyle === 'minimal' ? '0.68' : '0.62';
+        }
+      });
+    }
+
+    function renderLibrary() {
+      const list = document.getElementById('libraryTrackList');
+      const q = state.trackQuery.trim().toLowerCase();
+      let items = state.tracks.filter((t) => {
+        const matchQ = !q || `${t.title} ${t.artist}`.toLowerCase().includes(q);
+        const matchA = !state.artistFilter || t.artist === state.artistFilter;
+        return matchQ && matchA;
+      });
+
+      if (state.sort === 'Last Played') items.sort((a, b) => b.lastPlayed - a.lastPlayed);
+      if (state.sort === 'Last Modified') items.sort((a, b) => b.modifiedAt - a.modifiedAt);
+      if (state.sort === 'Newest') items.sort((a, b) => b.addedAt - a.addedAt);
+      if (state.sort === 'Artist') items.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+
+      const filterPill = document.getElementById('artistFilterPill');
+      if (state.artistFilter) {
+        filterPill.classList.remove('hidden');
+        document.getElementById('artistFilterName').textContent = state.artistFilter;
+      } else {
+        filterPill.classList.add('hidden');
+      }
+
+      if (!items.length) {
+        list.innerHTML = '<p class="text-center text-[#B3B3B3] text-xs mt-10">No matching tracks</p>';
+        return;
+      }
+
+      list.innerHTML = items.map((t) => {
+        const active = t.id === state.currentTrackId;
+        return `
+          <div class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-[#1E1E1E] transition">
+            <button class="lib-play-btn w-11 h-11 rounded-md bg-[#282828] flex items-center justify-center shrink-0 cursor-pointer" data-id="${t.id}">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${active ? 'var(--accent)' : '#B3B3B3'}" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </button>
+            <div class="flex-1 min-w-0 flex flex-col">
+              <button class="lib-play-btn text-left text-[13.5px] font-bold truncate cursor-pointer" style="color: ${active ? 'var(--accent)' : '#FFFFFF'};" data-id="${t.id}">
+                ${t.title}
+              </button>
+              <button class="lib-artist-btn text-left text-[11.5px] text-[#B3B3B3] hover:text-white truncate cursor-pointer" data-artist="${t.artist}">
+                ${t.artist}
+              </button>
+            </div>
+            <button class="lib-queue-btn w-8 h-8 rounded-full hover:bg-white/10 text-[#B3B3B3] hover:text-white flex items-center justify-center cursor-pointer shrink-0" data-id="${t.id}" title="Play Next">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      list.querySelectorAll('.lib-play-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.currentTrackId = btn.dataset.id;
+          state.currentTime = 0;
+          state.isPlaying = true;
+          renderNowPlaying();
+          renderLibrary();
+        });
+      });
+
+      list.querySelectorAll('.lib-artist-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.artistFilter = btn.dataset.artist;
+          renderLibrary();
+        });
+      });
+
+      list.querySelectorAll('.lib-queue-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          if (!state.queue.includes(id)) state.queue.push(id);
+          renderNowPlaying();
+          showToast('Added to Play Next');
+        });
+      });
+    }
+
+    function renderLyricResults() {
+      const container = document.getElementById('lyricResultsList');
+      container.innerHTML = LRCLIB_RESULTS.map((r) => `
+        <button class="select-lrc-btn w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#181818] hover:bg-[#282828] text-left cursor-pointer" data-id="${r.id}">
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-bold text-white truncate">${r.trackName}</p>
+            <p class="text-[10.5px] text-[#B3B3B3] truncate">${r.artistName}</p>
+          </div>
+          <span class="text-[9.5px] font-extrabold px-2 py-0.5 rounded-full ${r.synced ? 'bg-[#1DB954]/20 text-[#1DB954]' : 'bg-white/10 text-[#B3B3B3]'}">
+            ${r.synced ? 'Synced' : 'Plain'}
+          </span>
+        </button>
+      `).join('');
+
+      container.querySelectorAll('.select-lrc-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.lyricSource = 'Saved Offline';
+          renderNowPlaying();
+          switchView('nowPlaying');
+          showToast('Lyrics saved offline');
+        });
+      });
+    }
+
+    function updateCopilotPrompt() {
+      const themeDesc = state.theme === 'spotify'
+        ? 'Classic Spotify Green (#1DB954) accent on deep #121212 canvas with #181818 / #282828 elevated surfaces and a subtle emerald-to-#121212 header gradient.'
+        : state.theme === 'emerald'
+          ? 'Midnight Emerald (#10b981) accent on #121212 canvas with #0f2e2b subtle header gradient.'
+          : 'Clean Monochrome (#FFFFFF) accent on #121212 canvas with charcoal #242424 surfaces.';
+
+      const playBtnDesc = state.playStyle === 'white'
+        ? 'Large circular classic white Play/Pause button (#FFFFFF background, #121212 icon).'
+        : 'Large circular accent-colored Play/Pause button matching the active theme color.';
+
+      const lyricsCardDesc = state.lyricsStyle === 'tinted'
+        ? 'Spotify-style tinted rounded Lyrics card in the MIDDLE of the screen (flex: 1, e.g. #1e3a2f) between the compact track header and the bottom progress/transport controls, with tap-to-seek synced lines, active line highlighted and auto-centered, past lines dimmed, upcoming lines semi-bright, and a compact Search Lyrics button in the corner.'
+        : 'Minimal charcoal Lyrics card in the MIDDLE of the screen (flex: 1, #181818) between the compact track header and the bottom progress/transport controls, with tap-to-seek synced lines, crisp white active line auto-centered, dimmed past lines, semi-bright upcoming lines, and a compact Search Lyrics button in the corner.';
+
+      const prompt = `Fix the Android phone audio scan failure, playback/list bugs, and redesign the UI to feel like Spotify mobile in this Expo / React Native app (com.fuad.musicplayer):
+
+1. Config (app.json):
+   - Remove android.permission.RECORD_AUDIO unless audio recording is used.
+   - Configure expo-audio as an object plugin with enableBackgroundPlayback: true, enableBackgroundRecording: false, and recordAudioAndroid: false.
+   - Keep expo-media-library with granularPermissions: ["audio"] and isAccessMediaLocationEnabled: false.
+
+2. Phone Audio Scan & Stability (App.js):
+   - Check MediaLibrary.getPermissionsAsync(false, ['audio']) before requestPermissionsAsync(false, ['audio']), and surface 'Blocked in Settings' when !permission.granted && !permission.canAskAgain.
+   - Use mediaType: MediaLibrary.MediaType.audio and sortBy: [MediaLibrary.SortBy.modificationTime] in getAssetsAsync.
+   - Skip per-asset getAssetContentUriAsync / getAssetInfoAsync loops during pagination; use asset.uri directly and deduplicate tracks by id with a Map.
+   - Surface a truncated error.message in phoneScanStatus on failure and show an "Open Settings" button calling Linking.openSettings() when blocked.
+   - Guard playNextTrack and playPreviousTrack with if (!allTracks.length) return; and deduplicate track-end advance handlers.
+
+3. Spotify Mobile UI Redesign (App.js):
+   - Palette: ${themeDesc}
+   - Now Playing screen:
+     * Top bar with chevron-down (opens Library), centered "PLAYING FROM PHONE STORAGE / Local Tracks", and a "..." menu button (Search Lyrics / Edit Metadata).
+     * Large square album artwork card with subtle shadow and music glyph placeholder.
+   - Now Playing screen (top to bottom):
+     * Header: chevron-down button (opens Library), centered "PLAYING FROM PHONE STORAGE / Local Tracks", and a "..." menu button (Search Lyrics / Edit Metadata).
+     * Compact track header row: small square album art thumbnail on the left, bold track title + #B3B3B3 artist + album in the middle (tap to edit metadata), and favorite heart button on the right.
+     * MIDDLE: ${lyricsCardDesc}
+     * Bottom controls: thin Spotify-style progress bar with circular thumb and elapsed/total time labels, Shuffle / Previous / ${playBtnDesc} / Next / Repeat transport row, and a compact bottom action strip with offline/status pill (fallback "${state.statusLabel}" when lyricSource is null), Lyrics button, and Queue count.
+   - Library / Tracks view: Spotify-style "Your Library" screen with pill filters (All, Last Played, Last Modified, Newest, Artist), search bar, Scan Phone Audio button + status badge, non-nested sibling row controls (play, artist filter, Play Next + button), and a pinned Mini-Player at the bottom.
+   - Search Lyrics view: Full-screen sheet with search bar, Synced/Plain LRCLIB badges, and a Paste Lyrics (LRC or plain) box.`;
+
+      document.getElementById('copilotPromptBox').value = prompt;
+    }
+
+    // ---------- Event Listeners ----------
+    document.getElementById('topNavNowPlaying').addEventListener('click', () => switchView('nowPlaying'));
+    document.getElementById('topNavLibrary').addEventListener('click', () => switchView('library'));
+    document.getElementById('topNavSearchLyrics').addEventListener('click', () => switchView('searchLyrics'));
+
+    document.getElementById('npChevronBtn').addEventListener('click', () => switchView('library'));
+    document.getElementById('queueBadgeBtn').addEventListener('click', () => switchView('library'));
+    document.getElementById('closeLibraryBtn').addEventListener('click', () => switchView('nowPlaying'));
+    document.getElementById('openSearchFromBar').addEventListener('click', () => switchView('searchLyrics'));
+    document.getElementById('closeSearchLyricsBtn').addEventListener('click', () => switchView('nowPlaying'));
+
+    document.getElementById('miniPlayer').addEventListener('click', () => switchView('nowPlaying'));
+    document.getElementById('miniPlayBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.isPlaying = !state.isPlaying;
+      renderPlayIcons();
+    });
+
+    document.getElementById('playPauseBtn').addEventListener('click', () => {
+      state.isPlaying = !state.isPlaying;
+      renderPlayIcons();
+    });
+
+    document.getElementById('likeBtn').addEventListener('click', () => {
+      state.liked = !state.liked;
+      updateLikeIcon();
+      showToast(state.liked ? 'Added to Liked Songs' : 'Removed from Liked');
+    });
+
+    document.getElementById('shuffleBtn').addEventListener('click', (e) => {
+      state.shuffle = !state.shuffle;
+      e.currentTarget.style.color = state.shuffle ? 'var(--accent)' : '#B3B3B3';
+    });
+    document.getElementById('repeatBtn').addEventListener('click', (e) => {
+      state.repeat = !state.repeat;
+      e.currentTarget.style.color = state.repeat ? 'var(--accent)' : '#B3B3B3';
+    });
+
+    document.getElementById('prevTrackBtn').addEventListener('click', () => {
+      const idx = state.tracks.findIndex((t) => t.id === state.currentTrackId);
+      state.currentTrackId = state.tracks[(idx - 1 + state.tracks.length) % state.tracks.length].id;
+      state.currentTime = 0;
+      renderNowPlaying();
+    });
+    document.getElementById('nextTrackBtn').addEventListener('click', () => {
+      if (state.queue.length > 0) {
+        state.currentTrackId = state.queue.shift();
+      } else {
+        const idx = state.tracks.findIndex((t) => t.id === state.currentTrackId);
+        state.currentTrackId = state.tracks[(idx + 1) % state.tracks.length].id;
+      }
+      state.currentTime = 0;
+      renderNowPlaying();
+    });
+
+    document.getElementById('expandLyricsBtn').addEventListener('click', () => {
+      switchView('searchLyrics');
+    });
+
+    // Options sheet
+    const sheet = document.getElementById('optionsSheet');
+    document.getElementById('npMenuBtn').addEventListener('click', () => sheet.classList.remove('hidden'));
+    document.getElementById('sheetCloseBtn').addEventListener('click', () => sheet.classList.add('hidden'));
+    document.getElementById('sheetSearchLyricsBtn').addEventListener('click', () => {
+      sheet.classList.add('hidden');
+      switchView('searchLyrics');
+    });
+
+    // Edit metadata modal
+    const metaModal = document.getElementById('editMetaModal');
+    function openMetaEditor() {
+      const t = getCurrentTrack();
+      document.getElementById('editTitleInput').value = t.title;
+      document.getElementById('editArtistInput').value = t.artist;
+      metaModal.classList.remove('hidden');
+    }
+    document.getElementById('editTitleBtn').addEventListener('click', openMetaEditor);
+    document.getElementById('sheetEditMetaBtn').addEventListener('click', () => {
+      sheet.classList.add('hidden');
+      openMetaEditor();
+    });
+    document.getElementById('cancelMetaBtn').addEventListener('click', () => metaModal.classList.add('hidden'));
+    document.getElementById('saveMetaBtn').addEventListener('click', () => {
+      const t = getCurrentTrack();
+      const title = document.getElementById('editTitleInput').value.trim();
+      const artist = document.getElementById('editArtistInput').value.trim();
+      if (title) t.title = title;
+      if (artist) t.artist = artist;
+      metaModal.classList.add('hidden');
+      renderNowPlaying();
+      renderLibrary();
+      showToast('Track details saved');
+    });
+
+    // Scrub bar
+    const scrubTrack = document.getElementById('scrubTrack');
+    let scrubbing = false;
+    function scrubFromClientX(clientX) {
+      const rect = scrubTrack.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      state.currentTime = ratio * getCurrentTrack().duration;
+      updateProgressUI();
+    }
+    scrubTrack.addEventListener('pointerdown', (e) => {
+      scrubbing = true;
+      scrubTrack.setPointerCapture(e.pointerId);
+      scrubFromClientX(e.clientX);
+    });
+    scrubTrack.addEventListener('pointermove', (e) => { if (scrubbing) scrubFromClientX(e.clientX); });
+    scrubTrack.addEventListener('pointerup', () => { scrubbing = false; });
+
+    // Library controls
+    document.getElementById('trackSearchInput').addEventListener('input', (e) => {
+      state.trackQuery = e.target.value;
+      renderLibrary();
+    });
+    document.getElementById('artistFilterPill').addEventListener('click', () => {
+      state.artistFilter = '';
+      renderLibrary();
+    });
+    document.querySelectorAll('#sortPills .sort-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.sort = btn.dataset.sort;
+        document.querySelectorAll('#sortPills .sort-pill').forEach((b) => {
+          const active = b === btn;
+          b.className = `sort-pill h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+            active ? 'bg-white text-[#121212]' : 'bg-[#282828] text-white'
+          }`;
+        });
+        renderLibrary();
+      });
+    });
+
+    function setScanState(blocked) {
+      state.scanBlocked = blocked;
+      const status = document.getElementById('scanStatusText');
+      const settingsBtn = document.getElementById('openSettingsBtn');
+      if (blocked) {
+        status.textContent = 'Blocked in Settings';
+        status.className = 'text-[11px] font-bold text-[#FF9F68]';
+        settingsBtn.classList.remove('hidden');
+      } else {
+        status.textContent = `${state.tracks.length} found`;
+        status.className = 'text-[11px] font-semibold text-[#B3B3B3]';
+        settingsBtn.classList.add('hidden');
+      }
+    }
+    document.getElementById('simScanOk').addEventListener('click', () => setScanState(false));
+    document.getElementById('simScanBlocked').addEventListener('click', () => setScanState(true));
+    document.getElementById('scanBtn').addEventListener('click', () => {
+      document.getElementById('scanStatusText').textContent = 'Scanning…';
+      setTimeout(() => setScanState(state.scanBlocked), 450);
+    });
+    document.getElementById('openSettingsBtn').addEventListener('click', () => showToast('Calls Linking.openSettings()'));
+
+    // Search Lyrics actions
+    document.getElementById('runLyricSearchBtn').addEventListener('click', () => showToast('Updated LRCLIB matches'));
+    document.getElementById('savePastedLyricsBtn').addEventListener('click', () => {
+      state.lyricSource = 'Saved Offline';
+      renderNowPlaying();
+      switchView('nowPlaying');
+      showToast('Pasted lyrics saved offline');
+    });
+
+    // External customization toggles
+    function wireGroup(groupId, dataAttr, stateKey) {
+      document.querySelectorAll(`#${groupId} .cfg-btn`).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state[stateKey] = btn.dataset[dataAttr];
+          document.querySelectorAll(`#${groupId} .cfg-btn`).forEach((b) => b.classList.toggle('active', b === btn));
+          applyConfig();
+        });
+      });
+    }
+    wireGroup('themeGroup', 'theme', 'theme');
+    wireGroup('playStyleGroup', 'play', 'playStyle');
+    wireGroup('lyricsStyleGroup', 'lyrics', 'lyricsStyle');
+    wireGroup('statusLabelGroup', 'label', 'statusLabel');
+
+    // Copy Prompt
+    document.getElementById('copyPromptBtn').addEventListener('click', () => {
+      const box = document.getElementById('copilotPromptBox');
+      box.select();
+      box.setSelectionRange(0, box.value.length);
+      try {
+        document.execCommand('copy');
+        const btn = document.getElementById('copyPromptBtn');
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy Prompt'; }, 1400);
+      } catch {
+        showToast('Select & copy prompt manually');
+      }
+    });
+
+    // Playback simulation
+    setInterval(() => {
+      if (!state.isPlaying || scrubbing) return;
+      const t = getCurrentTrack();
+      state.currentTime += 1;
+      if (state.currentTime >= t.duration) {
+        state.currentTime = 0;
+        if (state.queue.length > 0) state.currentTrackId = state.queue.shift();
+        renderNowPlaying();
+      } else {
+        updateProgressUI();
+      }
+    }, 1000);
+
+    // Init
+    applyConfig();
+    renderLibrary();
+  </script>
+</body>
+</html>
