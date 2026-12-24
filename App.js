@@ -3,7 +3,7 @@ import {
   StyleSheet,
   Text,
   View,
-  TouchableOpacity,
+  Image,
   ActivityIndicator,
   FlatList,
   Animated,
@@ -22,8 +22,11 @@ import {
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Directory, File, Paths } from 'expo-file-system';
 import { BlurView } from 'expo-blur';
+import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library/legacy';
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const FALLBACK_ARTWORK = require('./assets/images/artwork-fallback.png');
 const LYRIC_DIRECTORY = new Directory(Paths.document, 'lyrics');
 
 function cleanPhoneTrackName(filename) {
@@ -54,17 +57,55 @@ function formatTime(seconds) {
   return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
 }
 
+function ScaleTouchable({ children, style, onPressIn, onPressOut, ...touchableProps }) {
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const animateScale = (toValue) => {
+    Animated.spring(scale, {
+      toValue,
+      speed: 32,
+      bounciness: 5,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  return (
+    <AnimatedPressable
+      {...touchableProps}
+      style={[style, { transform: [{ scale }] }]}
+      accessibilityRole={touchableProps.accessibilityRole || 'button'}
+      onPressIn={(event) => {
+        animateScale(0.94);
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        animateScale(1);
+        onPressOut?.(event);
+      }}
+    >
+      {children}
+    </AnimatedPressable>
+  );
+}
+
 function AnimatedLyricLine({ text, active, past, upcoming, onPress }) {
-  const activeOpacity = useRef(new Animated.Value(active ? 1 : past ? 0.28 : upcoming ? 0.62 : 0.45)).current;
+  const activeProgress = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const lineOpacity = useRef(new Animated.Value(active ? 1 : past ? 0.4 : upcoming ? 0.62 : 0.45)).current;
   const pressOpacity = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    Animated.timing(activeOpacity, {
-      toValue: active ? 1 : past ? 0.28 : upcoming ? 0.62 : 0.45,
+    Animated.spring(activeProgress, {
+      toValue: active ? 1 : 0,
+      speed: 18,
+      bounciness: 4,
+      useNativeDriver: true,
+    }).start();
+    Animated.timing(lineOpacity, {
+      toValue: active ? 1 : past ? 0.4 : upcoming ? 0.62 : 0.45,
       duration: 220,
       useNativeDriver: true,
     }).start();
-  }, [active, past, upcoming, activeOpacity]);
+  }, [active, past, upcoming, activeProgress, lineOpacity]);
 
   const onPressIn = () => {
     Animated.timing(pressOpacity, {
@@ -90,16 +131,28 @@ function AnimatedLyricLine({ text, active, past, upcoming, onPress }) {
       style={styles.lyricPressable}
     >
       <Animated.View style={[styles.lyricRowInner, { opacity: pressOpacity }]}>
-        <Animated.Text
-          includeFontPadding
+        <Animated.View
           style={[
-            styles.lyricLine,
-            active && styles.activeLyricLine,
-            { opacity: activeOpacity },
+            styles.lyricAnimatedInner,
+            {
+              opacity: lineOpacity,
+              transform: [
+                { scale: activeProgress.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1.04] }) },
+                { translateY: activeProgress.interpolate({ inputRange: [0, 1], outputRange: [3, -1] }) },
+              ],
+            },
           ]}
         >
-          {text}
-        </Animated.Text>
+          <Text
+            includeFontPadding
+            style={[
+              styles.lyricLine,
+              active && styles.activeLyricLine,
+            ]}
+          >
+            {text}
+          </Text>
+        </Animated.View>
       </Animated.View>
     </Pressable>
   );
@@ -261,6 +314,7 @@ function MusicApp() {
   const [favoriteTracks, setFavoriteTracks] = useState({});
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [repeatMode, setRepeatMode] = useState('Off');
+  const [boostEnabled, setBoostEnabled] = useState(false);
   const [playHistory, setPlayHistory] = useState({});
   const [trackMeta, setTrackMeta] = useState({});
   const [editMetaOpen, setEditMetaOpen] = useState(false);
@@ -279,6 +333,11 @@ function MusicApp() {
   const currentSongRef = useRef(null);
   const playNextQueueRef = useRef([]);
   const advanceRef = useRef(null);
+
+  const setAudioBoostEnabled = (enabled) => {
+    setBoostEnabled(enabled);
+    // TODO: bridge to Android LoudnessEnhancer through an Expo Module; expo-audio volume is capped at 1.0.
+  };
 
   const getDisplayTrack = (track) => {
     const meta = trackMeta?.[track.id];
@@ -792,7 +851,9 @@ function MusicApp() {
 
   useEffect(() => {
     if (
-      activeLineIndex >= 0
+      syncedLyrics.length > 0
+      && activeLineIndex >= 0
+      && activeLineIndex < syncedLyrics.length
       && lyricsRef.current
       && !isScrubbing
       && !autoScrollPauseRef.current
@@ -803,7 +864,7 @@ function MusicApp() {
         viewPosition: 0.5,
       });
     }
-  }, [activeLineIndex, isScrubbing]);
+  }, [activeLineIndex, isScrubbing, syncedLyrics.length]);
 
   const duration = status?.duration || 0;
   const currentTime = status?.currentTime || 0;
@@ -910,17 +971,25 @@ function MusicApp() {
     <View style={styles.container}>
       <View style={styles.ambientGradient} pointerEvents="none">
         {[
-          'rgba(29,185,84,0.13)',
-          'rgba(29,185,84,0.10)',
-          'rgba(29,185,84,0.07)',
-          'rgba(29,185,84,0.045)',
-          'rgba(29,185,84,0.025)',
-          'rgba(29,185,84,0.012)',
-          'rgba(29,185,84,0)',
+          { color: 'rgba(10,132,255,0.25)', size: 340, top: -110, left: -150 },
+          { color: 'rgba(100,210,255,0.18)', size: 280, top: 180, right: -145 },
+          { color: 'rgba(48,209,88,0.12)', size: 300, top: 400, left: -130 },
         ].map((color, index) => (
           <View
-            key={color}
-            style={[styles.ambientGradientBand, { top: index * 34, backgroundColor: color }]}
+            key={color.color}
+            style={[
+              styles.ambientGradientBand,
+              styles.ambientOrb,
+              {
+                width: color.size,
+                height: color.size,
+                top: color.top,
+                left: color.left,
+                right: color.right,
+                backgroundColor: color.color,
+                shadowColor: color.color,
+              },
+            ]}
           />
         ))}
       </View>
@@ -933,44 +1002,40 @@ function MusicApp() {
         ]}
       >
         <View style={styles.headerRow}>
-          <TouchableOpacity
+          <ScaleTouchable
             style={styles.headerIconButton}
             onPress={openTracks}
-            activeOpacity={0.75}
             accessibilityLabel="Open Your Library"
           >
-            <Text style={styles.chevronIcon}>⌄</Text>
-          </TouchableOpacity>
+            <Ionicons name="chevron-down" size={23} color="#F5F7FA" />
+          </ScaleTouchable>
 
           <View style={styles.headerTrackLabel}>
             <Text style={styles.headerEyebrow}>PLAYING FROM PHONE STORAGE</Text>
             <Text style={styles.headerTrackTitle}>Local Tracks</Text>
           </View>
 
-          <TouchableOpacity
+          <ScaleTouchable
             style={styles.headerIconButton}
             onPress={() => setOptionsOpen(true)}
-            activeOpacity={0.75}
             accessibilityLabel="Track options"
           >
-            <Text style={styles.moreIcon}>···</Text>
-          </TouchableOpacity>
+            <Ionicons name="ellipsis-horizontal" size={24} color="#F5F7FA" />
+          </ScaleTouchable>
         </View>
 
         <View style={styles.playerCard}>
             <View style={styles.nowPlayingRow}>
-              <TouchableOpacity
+              <ScaleTouchable
                 style={styles.trackArtwork}
                 onPress={openTrackMetaEditor}
-                activeOpacity={0.8}
                 accessibilityLabel="Edit track metadata"
               >
-                <Text style={styles.artworkText}>♫</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+                <Image source={FALLBACK_ARTWORK} style={styles.artworkFallbackImage} resizeMode="cover" />
+              </ScaleTouchable>
+              <ScaleTouchable
                 style={styles.trackTextWrap}
                 onPress={openTrackMetaEditor}
-                activeOpacity={0.75}
                 accessibilityLabel="Edit track metadata"
               >
                 <Text style={styles.nowTitle} numberOfLines={1}>
@@ -982,31 +1047,32 @@ function MusicApp() {
                 <Text style={styles.nowAlbum} numberOfLines={1}>
                   {currentSong ? albumName || currentSong.albumName || 'Phone storage' : 'Local music library'}
                 </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.favoriteButton}
+              </ScaleTouchable>
+              <ScaleTouchable
+                style={[
+                  styles.favoriteButton,
+                  currentSong && favoriteTracks[currentSong.id] && styles.favoriteButtonActive,
+                ]}
                 onPress={toggleFavorite}
-                activeOpacity={0.75}
                 accessibilityLabel={currentSong && favoriteTracks[currentSong.id] ? 'Remove favorite' : 'Add favorite'}
               >
-                <Text style={[
-                  styles.favoriteIcon,
-                  currentSong && favoriteTracks[currentSong.id] && styles.favoriteIconActive,
-                ]}>
-                  {currentSong && favoriteTracks[currentSong.id] ? '♥' : '♡'}
-                </Text>
-              </TouchableOpacity>
+                <Ionicons
+                  name={currentSong && favoriteTracks[currentSong.id] ? 'heart' : 'heart-outline'}
+                  size={25}
+                  color={currentSong && favoriteTracks[currentSong.id] ? '#FF2D55' : 'rgba(245,247,250,0.62)'}
+                />
+              </ScaleTouchable>
             </View>
 
-              <View style={styles.lyricsBox}>
+              <BlurView tint="dark" intensity={48} style={styles.lyricsBox}>
                 <View style={styles.lyricsHeader}>
                   <Text style={styles.lyricsHeading}>LYRICS</Text>
-                  <TouchableOpacity style={styles.lyricsSearchPill} onPress={openLyricSearch}>
+                  <ScaleTouchable style={styles.lyricsSearchPill} onPress={openLyricSearch}>
                     <Text style={styles.lyricsSearchPillText}>Search Lyrics</Text>
-                  </TouchableOpacity>
+                  </ScaleTouchable>
                 </View>
                 {loadingLyrics ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color="#F5F7FA" />
                 ) : syncedLyrics.length > 0 ? (
                   <FlatList
                     ref={lyricsRef}
@@ -1050,7 +1116,7 @@ function MusicApp() {
                     {lyricError || 'Lyrics will appear here'}
                   </Text>
                 )}
-              </View>
+              </BlurView>
 
               <View style={styles.bottomControls}>
                 <View
@@ -1075,48 +1141,66 @@ function MusicApp() {
                 </View>
 
                 <View style={styles.transportRow}>
-                  <TouchableOpacity
+                  <ScaleTouchable
                     style={[styles.transportUtilityButton, shuffleEnabled && styles.transportUtilityActive]}
                     onPress={() => setShuffleEnabled((enabled) => !enabled)}
                     accessibilityLabel={shuffleEnabled ? 'Turn shuffle off' : 'Turn shuffle on'}
                   >
-                    <Text style={styles.transportUtilityText}>⤨</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.transportSideButton} onPress={playPreviousTrack} accessibilityLabel="Previous track">
-                    <Text style={styles.transportSideText}>|◀</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
+                    <Ionicons name="shuffle" size={22} color={shuffleEnabled ? '#64D2FF' : 'rgba(245,247,250,0.62)'} />
+                  </ScaleTouchable>
+                  <ScaleTouchable
+                    style={[styles.boostButton, boostEnabled && styles.boostButtonActive]}
+                    onPress={() => setAudioBoostEnabled(!boostEnabled)}
+                    accessibilityLabel={boostEnabled
+                      ? 'Disable audio boost (native bridge pending)'
+                      : 'Enable audio boost (native bridge pending)'}
+                  >
+                    <Ionicons
+                      name="flash"
+                      size={15}
+                      color={boostEnabled ? '#FF9F0A' : 'rgba(245,247,250,0.62)'}
+                    />
+                    <Text style={[styles.boostButtonText, boostEnabled && styles.boostButtonTextActive]}>
+                      Boost
+                    </Text>
+                  </ScaleTouchable>
+                  <ScaleTouchable style={styles.transportSideButton} onPress={playPreviousTrack} accessibilityLabel="Previous track">
+                    <Ionicons name="play-skip-back" size={23} color="#F5F7FA" />
+                  </ScaleTouchable>
+                  <ScaleTouchable
                     style={styles.playButton}
                     onPress={togglePlayback}
-                    activeOpacity={0.85}
                     accessibilityLabel={status?.playing ? 'Pause' : 'Play'}
                   >
-                    <Text style={styles.playButtonText}>{status?.playing ? 'Ⅱ' : '▶'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.transportSideButton} onPress={playNextTrack} accessibilityLabel="Next track">
-                    <Text style={styles.transportSideText}>▶|</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
+                    <Ionicons name={status?.playing ? 'pause' : 'play'} size={25} color="#06080F" />
+                  </ScaleTouchable>
+                  <ScaleTouchable style={styles.transportSideButton} onPress={playNextTrack} accessibilityLabel="Next track">
+                    <Ionicons name="play-skip-forward" size={23} color="#F5F7FA" />
+                  </ScaleTouchable>
+                  <ScaleTouchable
                     style={[styles.transportUtilityButton, repeatMode !== 'Off' && styles.transportUtilityActive]}
                     onPress={cycleRepeatMode}
                     accessibilityLabel={`Repeat ${repeatMode.toLowerCase()}`}
                   >
-                    <Text style={styles.transportUtilityText}>{repeatMode === 'One' ? '↻¹' : '↻'}</Text>
-                  </TouchableOpacity>
+                    <Ionicons name={repeatMode === 'Off' ? 'repeat-outline' : 'repeat'} size={21} color={repeatMode !== 'Off' ? '#64D2FF' : 'rgba(245,247,250,0.62)'} />
+                    {repeatMode === 'One' ? <Text style={styles.repeatOneBadge}>1</Text> : null}
+                  </ScaleTouchable>
                 </View>
 
                 <View style={styles.bottomActionStrip}>
                   <View style={styles.offlineStatus}>
-                    <Text style={styles.offlineCheck}>✓</Text>
+                    <Ionicons name="checkmark-circle" size={14} color="#30D158" style={styles.offlineCheck} />
                     <Text style={styles.offlineStatusText}>{lyricSource || 'Ready'}</Text>
                   </View>
                   <View style={styles.bottomActionButtons}>
-                    <TouchableOpacity style={styles.bottomActionButton} onPress={openLyricSearch}>
-                      <Text style={styles.bottomActionText}>⌕  Lyrics</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.bottomActionButton} onPress={openTracks}>
-                      <Text style={styles.bottomActionText}>☷  {playNextQueue.length}</Text>
-                    </TouchableOpacity>
+                    <ScaleTouchable style={styles.bottomActionButton} onPress={openLyricSearch} accessibilityLabel="Search lyrics">
+                      <Ionicons name="search" size={14} color="rgba(245,247,250,0.62)" />
+                      <Text style={styles.bottomActionText}>Lyrics</Text>
+                    </ScaleTouchable>
+                    <ScaleTouchable style={styles.bottomActionButton} onPress={openTracks} accessibilityLabel={`Open queue, ${playNextQueue.length} tracks`}>
+                      <Ionicons name="list" size={15} color="rgba(245,247,250,0.62)" />
+                      <Text style={styles.bottomActionText}>{playNextQueue.length}</Text>
+                    </ScaleTouchable>
                   </View>
                 </View>
               </View>
@@ -1128,30 +1212,32 @@ function MusicApp() {
           <View style={styles.libraryContent}>
             <View style={styles.drawerHeader}>
               <View style={styles.libraryTitleGroup}>
-                <View style={styles.libraryAvatar}><Text style={styles.libraryAvatarText}>F</Text></View>
+                <View style={styles.libraryAvatar}>
+                  <Ionicons name="person" size={16} color="#06080F" />
+                </View>
                 <Text style={styles.drawerTitle}>Your Library</Text>
               </View>
-              <TouchableOpacity style={styles.drawerClose} onPress={closeTracks} accessibilityLabel="Back to Now Playing">
-                <Text style={styles.drawerCloseText}>⌃</Text>
-              </TouchableOpacity>
+              <ScaleTouchable style={styles.drawerClose} onPress={closeTracks} accessibilityLabel="Back to Now Playing">
+                <Ionicons name="chevron-up" size={22} color="#F5F7FA" />
+              </ScaleTouchable>
             </View>
 
             <View style={styles.librarySearchBox}>
-              <Text style={styles.searchIcon}>⌕</Text>
+              <Ionicons name="search" size={20} color="rgba(245,247,250,0.62)" style={styles.searchIcon} />
               <TextInput
                 value={trackQuery}
                 onChangeText={setTrackQuery}
                 placeholder="Search in local tracks"
-                placeholderTextColor="#B3B3B3"
+                placeholderTextColor="rgba(245,247,250,0.42)"
                 style={styles.trackSearchInput}
                 returnKeyType="search"
               />
             </View>
 
             <View style={styles.phoneScanRow}>
-              <TouchableOpacity style={styles.phoneScanButton} onPress={scanPhoneAudio}>
+              <ScaleTouchable style={styles.phoneScanButton} onPress={scanPhoneAudio}>
                 <Text style={styles.phoneScanText}>Scan Phone Audio</Text>
-              </TouchableOpacity>
+              </ScaleTouchable>
               {phoneScanStatus ? (
                 <Text style={[
                   styles.phoneScanStatus,
@@ -1161,14 +1247,14 @@ function MusicApp() {
                 </Text>
               ) : null}
               {phoneScanStatus === 'Blocked in Settings' ? (
-                <TouchableOpacity
+                <ScaleTouchable
                   style={styles.openSettingsButton}
                   onPress={() => Linking.openSettings().catch((error) => {
                     console.warn('Could not open app settings:', error);
                   })}
                 >
                   <Text style={styles.openSettingsText}>Open Settings</Text>
-                </TouchableOpacity>
+                </ScaleTouchable>
               ) : null}
             </View>
 
@@ -1182,28 +1268,29 @@ function MusicApp() {
                 const value = sort === 'All' ? 'Default' : sort;
                 const selected = trackSort === value;
                 return (
-                  <TouchableOpacity
+                  <ScaleTouchable
                     key={sort}
                     style={[styles.sortPill, selected && styles.sortPillActive]}
                     onPress={() => setTrackSort(value)}
-                    activeOpacity={0.75}
                   >
                     <Text style={[styles.sortPillText, selected && styles.sortPillTextActive]}>
                       {sort}
                     </Text>
-                  </TouchableOpacity>
+                  </ScaleTouchable>
                 );
               })}
             </ScrollView>
 
             {artistFilter ? (
-              <TouchableOpacity
+              <ScaleTouchable
                 style={styles.artistFilterPill}
                 onPress={() => setArtistFilter('')}
-                activeOpacity={0.75}
               >
-                <Text style={styles.artistFilterText}>Artist: {artistFilter}  ×</Text>
-              </TouchableOpacity>
+                <View style={styles.artistFilterContent}>
+                  <Text style={styles.artistFilterText}>Artist: {artistFilter}</Text>
+                  <Ionicons name="close" size={14} color="#30D158" />
+                </View>
+              </ScaleTouchable>
             ) : null}
 
             <FlatList
@@ -1221,33 +1308,32 @@ function MusicApp() {
                 };
                 return (
                   <View style={[styles.songRow, isSelected && styles.selectedSongRow]}>
-                    <TouchableOpacity style={styles.smallArtwork} onPress={playTrack} activeOpacity={0.8}>
-                      <Text style={styles.smallArtworkText}>♫</Text>
-                    </TouchableOpacity>
+                    <ScaleTouchable style={styles.smallArtwork} onPress={playTrack}>
+                      <Image source={FALLBACK_ARTWORK} style={styles.smallArtworkImage} resizeMode="cover" />
+                    </ScaleTouchable>
                     <View style={styles.songTextWrap}>
-                      <TouchableOpacity
-                        activeOpacity={0.75}
+                      <ScaleTouchable
                         onPress={playTrack}
                       >
                         <Text style={[styles.songTitle, isSelected && styles.selectedText]} numberOfLines={1}>
                           {displayTrack.title}
                         </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
+                      </ScaleTouchable>
+                      <ScaleTouchable
                         onPress={() => setArtistFilter(displayTrack.artist)}
                         hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
                       >
                         <Text style={styles.songArtist} numberOfLines={1}>{displayTrack.artist}</Text>
-                      </TouchableOpacity>
+                      </ScaleTouchable>
                     </View>
-                    <TouchableOpacity
+                    <ScaleTouchable
                       style={styles.queueTrackButton}
                       onPress={() => addToPlayNext(item)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       accessibilityLabel={`Add ${displayTrack.title} to queue`}
                     >
-                      <Text style={styles.queueTrackText}>+</Text>
-                    </TouchableOpacity>
+                      <Ionicons name="add" size={25} color="#F5F7FA" />
+                    </ScaleTouchable>
                   </View>
                 );
               }}
@@ -1255,14 +1341,15 @@ function MusicApp() {
                 <Text style={styles.drawerEmpty}>No matching tracks</Text>
               )}
             />
-            <View style={styles.miniPlayer}>
+            <BlurView tint="dark" intensity={52} style={styles.miniPlayer}>
               <View style={styles.miniPlayerTopRow}>
-                <TouchableOpacity
+                <ScaleTouchable
                   style={styles.miniPlayerMain}
                   onPress={closeTracks}
-                  activeOpacity={0.8}
                 >
-                  <View style={styles.miniArtwork}><Text style={styles.miniArtworkText}>♫</Text></View>
+                  <View style={styles.miniArtwork}>
+                    <Image source={FALLBACK_ARTWORK} style={styles.miniArtworkImage} resizeMode="cover" />
+                  </View>
                   <View style={styles.miniTextWrap}>
                     <Text style={styles.miniTitle} numberOfLines={1}>
                       {currentSong ? getDisplayTrack(currentSong).title : 'Nothing playing'}
@@ -1271,15 +1358,15 @@ function MusicApp() {
                       {currentSong ? getDisplayTrack(currentSong).artist : 'Scan your phone audio'}
                     </Text>
                   </View>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.miniPlayButton} onPress={togglePlayback} accessibilityLabel={status?.playing ? 'Pause' : 'Play'}>
-                  <Text style={styles.miniPlayText}>{status?.playing ? 'Ⅱ' : '▶'}</Text>
-                </TouchableOpacity>
+                </ScaleTouchable>
+                <ScaleTouchable style={styles.miniPlayButton} onPress={togglePlayback} accessibilityLabel={status?.playing ? 'Pause' : 'Play'}>
+                  <Ionicons name={status?.playing ? 'pause' : 'play'} size={19} color="#F5F7FA" />
+                </ScaleTouchable>
               </View>
               <View style={styles.miniProgressTrack}>
                 <Animated.View style={[styles.miniProgressFill, { width: progressWidth }]} />
               </View>
-            </View>
+            </BlurView>
           </View>
         </SafeAreaView>
       </Modal>
@@ -1291,9 +1378,10 @@ function MusicApp() {
       >
         <SafeAreaView style={styles.lyricsSearchScreen} edges={['top', 'bottom']}>
           <View style={styles.lyricsSearchHeader}>
-            <TouchableOpacity style={styles.lyricsBackButton} onPress={closeLyricSearch}>
-              <Text style={styles.lyricsBackText}>‹  Back</Text>
-            </TouchableOpacity>
+            <ScaleTouchable style={styles.lyricsBackButton} onPress={closeLyricSearch} accessibilityLabel="Back">
+              <Ionicons name="chevron-back" size={18} color="rgba(245,247,250,0.62)" />
+              <Text style={styles.lyricsBackText}>Back</Text>
+            </ScaleTouchable>
             <Text style={styles.lyricsSearchTitle}>Search Lyrics</Text>
             <View style={styles.lyricsHeaderSpacer} />
           </View>
@@ -1304,19 +1392,19 @@ function MusicApp() {
               onChangeText={setManualQuery}
               onSubmitEditing={searchLyricsManually}
               placeholder="Song title — artist"
-              placeholderTextColor="#B3B3B3"
+              placeholderTextColor="rgba(245,247,250,0.42)"
               returnKeyType="search"
               style={styles.lyricsSearchInput}
             />
-            <TouchableOpacity
+            <ScaleTouchable
               style={[styles.manualSearchSubmit, (!manualQuery.trim() || searchingLyrics) && styles.manualSearchDisabled]}
               onPress={searchLyricsManually}
               disabled={!manualQuery.trim() || searchingLyrics}
             >
               {searchingLyrics
-                ? <ActivityIndicator size="small" color="#121212" />
+                ? <ActivityIndicator size="small" color="#06080F" />
                 : <Text style={styles.manualSearchSubmitText}>Search</Text>}
-            </TouchableOpacity>
+            </ScaleTouchable>
           </View>
 
           <FlatList
@@ -1330,10 +1418,9 @@ function MusicApp() {
               <Text style={styles.lyricsResultsHeading}>LRCLIB MATCHES</Text>
             )}
             renderItem={({ item: match, index: resultIndex }) => (
-              <TouchableOpacity
+              <ScaleTouchable
                 key={`${match.id || resultIndex}-${resultIndex}`}
                 style={styles.manualResultRow}
-                activeOpacity={0.75}
                 onPress={() => selectManualLyrics(match)}
               >
                 <View style={styles.manualResultTextWrap}>
@@ -1343,7 +1430,7 @@ function MusicApp() {
                 <View style={[styles.syncBadge, !match.syncedLyrics && styles.plainBadge]}>
                   <Text style={styles.syncBadgeText}>{match.syncedLyrics ? 'Synced' : 'Plain'}</Text>
                 </View>
-              </TouchableOpacity>
+              </ScaleTouchable>
             )}
             ListEmptyComponent={lyricError ? (
               <Text style={[styles.lyricErrorText, styles.searchEmptyMessage]}>{lyricError}</Text>
@@ -1361,13 +1448,13 @@ function MusicApp() {
                   textAlignVertical="top"
                   style={styles.pasteLyricsInput}
                 />
-                <TouchableOpacity
+                <ScaleTouchable
                   style={[styles.savePastedButton, !pastedLyrics.trim() && styles.manualSearchDisabled]}
                   onPress={savePastedLyrics}
                   disabled={!pastedLyrics.trim()}
                 >
                   <Text style={styles.savePastedText}>Save Offline</Text>
-                </TouchableOpacity>
+                </ScaleTouchable>
               </View>
             )}
           />
@@ -1381,13 +1468,16 @@ function MusicApp() {
         onRequestClose={() => setOptionsOpen(false)}
       >
         <View style={styles.optionsBackdrop}>
-          <TouchableOpacity
+          <Pressable
             style={StyleSheet.absoluteFill}
-            activeOpacity={1}
             onPress={() => setOptionsOpen(false)}
             accessibilityLabel="Close track options"
           />
-          <View style={[styles.optionsSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+          <BlurView
+            tint="dark"
+            intensity={58}
+            style={[styles.optionsSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
+          >
             <View style={styles.sheetHandle} />
             <Text style={styles.optionsTrackTitle} numberOfLines={1}>
               {currentSong ? getDisplayTrack(currentSong).title : 'Local Tracks'}
@@ -1395,30 +1485,30 @@ function MusicApp() {
             <Text style={styles.optionsTrackArtist} numberOfLines={1}>
               {currentSong ? getDisplayTrack(currentSong).artist : 'Phone storage'}
             </Text>
-            <TouchableOpacity
+            <ScaleTouchable
               style={styles.optionsAction}
               onPress={() => {
                 setOptionsOpen(false);
                 openLyricSearch();
               }}
             >
-              <Text style={styles.optionsActionIcon}>⌕</Text>
+              <Ionicons name="search" size={20} color="#64D2FF" style={styles.optionsActionIcon} />
               <Text style={styles.optionsActionText}>Search Lyrics</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
+            </ScaleTouchable>
+            <ScaleTouchable
               style={styles.optionsAction}
               onPress={() => {
                 setOptionsOpen(false);
                 openTrackMetaEditor();
               }}
             >
-              <Text style={styles.optionsActionIcon}>✎</Text>
+              <Ionicons name="pencil" size={19} color="#64D2FF" style={styles.optionsActionIcon} />
               <Text style={styles.optionsActionText}>Edit Track Metadata</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.sheetCancelButton} onPress={() => setOptionsOpen(false)}>
+            </ScaleTouchable>
+            <ScaleTouchable style={styles.sheetCancelButton} onPress={() => setOptionsOpen(false)}>
               <Text style={styles.sheetCancelText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
+            </ScaleTouchable>
+          </BlurView>
         </View>
       </Modal>
 
@@ -1429,32 +1519,32 @@ function MusicApp() {
         onRequestClose={() => setEditMetaOpen(false)}
       >
         <View style={styles.metaModalBackdrop}>
-          <BlurView tint="dark" intensity={45} style={styles.metaModalCard}>
+          <BlurView tint="dark" intensity={60} style={styles.metaModalCard}>
             <Text style={styles.metaModalTitle}>Edit Track Details</Text>
             <TextInput
               value={editTitle}
               onChangeText={setEditTitle}
               placeholder="Song title"
-              placeholderTextColor="rgba(255,255,255,0.38)"
+              placeholderTextColor="rgba(245,247,250,0.38)"
               style={styles.metaInput}
             />
             <TextInput
               value={editArtist}
               onChangeText={setEditArtist}
               placeholder="Artist name"
-              placeholderTextColor="rgba(255,255,255,0.38)"
+              placeholderTextColor="rgba(245,247,250,0.38)"
               style={styles.metaInput}
             />
             <View style={styles.metaModalActions}>
-              <TouchableOpacity
+              <ScaleTouchable
                 style={styles.metaCancelButton}
                 onPress={() => setEditMetaOpen(false)}
               >
                 <Text style={styles.metaCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.metaSaveButton} onPress={saveTrackMeta}>
+              </ScaleTouchable>
+              <ScaleTouchable style={styles.metaSaveButton} onPress={saveTrackMeta}>
                 <Text style={styles.metaSaveText}>Save</Text>
-              </TouchableOpacity>
+              </ScaleTouchable>
             </View>
           </BlurView>
         </View>
@@ -1473,64 +1563,79 @@ export default function App() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, paddingHorizontal: 20, zIndex: 1 },
-  container: { flex: 1, backgroundColor: '#121212' },
-  ambientGradient: { position: 'absolute', top: 0, left: 0, right: 0, height: 270 },
-  ambientGradientBand: { position: 'absolute', left: 0, right: 0, height: 56 },
+  container: { flex: 1, backgroundColor: '#06080F' },
+  ambientGradient: { ...StyleSheet.absoluteFillObject, overflow: 'hidden' },
+  ambientGradientBand: { position: 'absolute' },
+  ambientOrb: {
+    borderRadius: 999, opacity: 0.56,
+    shadowOpacity: 0.8, shadowRadius: 76, shadowOffset: { width: 0, height: 0 },
+    elevation: 32,
+  },
   headerRow: {
     height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginTop: 2, marginBottom: 7,
   },
   headerIconButton: {
     width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+    padding: 8, backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
   },
-  chevronIcon: { color: '#FFFFFF', fontSize: 28, lineHeight: 32 },
-  moreIcon: { color: '#FFFFFF', fontSize: 25, lineHeight: 28, fontWeight: '800' },
+  chevronIcon: { color: '#F5F7FA', fontSize: 28, lineHeight: 32 },
+  moreIcon: { color: '#F5F7FA', fontSize: 25, lineHeight: 28, fontWeight: '800' },
   headerTrackLabel: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   headerEyebrow: {
-    color: 'rgba(255,255,255,0.70)', fontSize: 9, fontWeight: '800', letterSpacing: 1.1,
+    color: 'rgba(245,247,250,0.70)', fontSize: 9, fontWeight: '800', letterSpacing: 1.1,
   },
-  headerTrackTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '800', marginTop: 2 },
+  headerTrackTitle: { color: '#F5F7FA', fontSize: 12, fontWeight: '800', marginTop: 2 },
   statusPill: {
     flexDirection: 'row', alignItems: 'center', height: 32, paddingHorizontal: 10,
-    borderRadius: 16, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)',
+    borderRadius: 16, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
   },
-  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#1DB954', marginRight: 7 },
-  statusText: { color: 'rgba(255,255,255,0.82)', fontSize: 11, fontWeight: '700' },
+  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#30D158', marginRight: 7 },
+  statusText: { color: 'rgba(245,247,250,0.82)', fontSize: 11, fontWeight: '700' },
   playerCard: {
     flex: 1, minHeight: 0, backgroundColor: 'transparent', overflow: 'hidden',
   },
   nowPlayingRow: { flexDirection: 'row', alignItems: 'center', height: 70, flexShrink: 0 },
   trackArtwork: {
-    width: 56, height: 56, borderRadius: 8, overflow: 'hidden',
-    backgroundColor: '#282828', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+    width: 56, height: 56, borderRadius: 16, overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.20)',
     alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#64D2FF', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
-  artworkText: { color: '#FFFFFF', fontSize: 25, fontWeight: '900' },
+  artworkFallbackImage: { ...StyleSheet.absoluteFillObject, borderRadius: 16 },
   trackTextWrap: { flex: 1, minWidth: 0, marginLeft: 12 },
-  nowTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
-  nowArtist: { color: '#B3B3B3', fontSize: 12, fontWeight: '600', marginTop: 2 },
-  nowAlbum: { color: 'rgba(255,255,255,0.48)', fontSize: 10, marginTop: 1 },
-  favoriteButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  favoriteIcon: { color: '#B3B3B3', fontSize: 25 },
-  favoriteIconActive: { color: '#1DB954' },
+  nowTitle: { color: '#F5F7FA', fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  nowArtist: { color: 'rgba(245,247,250,0.68)', fontSize: 12, fontWeight: '600', marginTop: 2 },
+  nowAlbum: { color: 'rgba(245,247,250,0.48)', fontSize: 10, marginTop: 1 },
+  favoriteButton: {
+    width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
+  },
+  favoriteButtonActive: { backgroundColor: 'rgba(255,45,85,0.14)', borderColor: 'rgba(255,45,85,0.42)' },
+  favoriteIcon: { color: 'rgba(245,247,250,0.62)', fontSize: 25 },
+  favoriteIconActive: { color: '#30D158' },
   lyricsBox: {
-    flex: 1, minHeight: 120, borderRadius: 16, overflow: 'hidden',
-    paddingHorizontal: 15, paddingTop: 13, paddingBottom: 4,
-    backgroundColor: '#1e3a2f', marginTop: 5, marginBottom: 8,
+    flex: 1, minHeight: 120, borderRadius: 24, overflow: 'hidden',
+    paddingHorizontal: 16, paddingTop: 13, paddingBottom: 8,
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.17)', marginTop: 5, marginBottom: 8,
   },
   lyricsHeader: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: 4, flexShrink: 0,
   },
-  lyricsHeading: { color: 'rgba(255,255,255,0.86)', fontSize: 11, fontWeight: '900', letterSpacing: 1.2 },
+  lyricsHeading: { color: 'rgba(245,247,250,0.86)', fontSize: 11, fontWeight: '900', letterSpacing: 1.2 },
   lyricsSearchPill: {
     height: 25, borderRadius: 13, paddingHorizontal: 10,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.25)',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
   },
-  lyricsSearchPillText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
+  lyricsSearchPillText: { color: '#F5F7FA', fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
   lyricsList: { flex: 1, width: '100%' },
-  lyricsContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: 48 },
+  lyricsContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 36 },
   bottomControls: { flexShrink: 0 },
   progressWrap: { marginTop: 2, paddingVertical: 4 },
   progressTrack: {
@@ -1538,151 +1643,190 @@ const styles = StyleSheet.create({
     justifyContent: 'center', overflow: 'visible',
   },
   progressFill: {
-    height: 4, borderRadius: 3, backgroundColor: '#FFFFFF',
+    height: 4, borderRadius: 3, backgroundColor: '#64D2FF',
     alignItems: 'flex-end', justifyContent: 'center',
   },
   progressThumb: {
     position: 'absolute', right: -6, top: -4, width: 12, height: 12, borderRadius: 6,
-    backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 4,
-    elevation: 3,
+    backgroundColor: '#F5F7FA', shadowColor: '#64D2FF', shadowOpacity: 0.55, shadowRadius: 8,
+    shadowOffset: { width: 0, height: 0 }, elevation: 5,
   },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 },
-  timeText: { color: '#B3B3B3', fontSize: 10, fontWeight: '500' },
+  timeText: { color: 'rgba(245,247,250,0.58)', fontSize: 10, fontWeight: '500', fontVariant: ['tabular-nums'] },
   transportRow: {
     height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 2,
   },
   transportUtilityButton: {
-    width: 34, height: 42, alignItems: 'center', justifyContent: 'center',
+    width: 38, height: 42, padding: 8, borderRadius: 21, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.045)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  transportUtilityText: { color: '#B3B3B3', fontSize: 21, fontWeight: '700' },
-  transportUtilityActive: { opacity: 1 },
+  transportUtilityText: { color: 'rgba(245,247,250,0.62)', fontSize: 21, fontWeight: '700' },
+  transportUtilityTextActive: { color: '#64D2FF' },
+  repeatOneBadge: {
+    position: 'absolute', top: 7, right: 7, color: '#64D2FF', fontSize: 8, fontWeight: '900',
+  },
+  transportUtilityActive: {
+    opacity: 1, backgroundColor: 'rgba(100,210,255,0.16)', borderRadius: 15,
+    borderWidth: 1, borderColor: 'rgba(100,210,255,0.42)',
+  },
+  boostButton: {
+    height: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 4, paddingHorizontal: 8, borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+  },
+  boostButtonActive: {
+    backgroundColor: 'rgba(255,159,10,0.16)', borderColor: 'rgba(255,159,10,0.44)',
+  },
+  boostButtonText: { color: 'rgba(245,247,250,0.62)', fontSize: 10, fontWeight: '800' },
+  boostButtonTextActive: { color: '#FF9F0A' },
   transportSideButton: {
-    width: 44, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+    width: 44, height: 48, padding: 10, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.045)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  transportSideText: { color: '#FFFFFF', fontSize: 19, fontWeight: '800' },
+  transportSideText: { color: '#F5F7FA', fontSize: 19, fontWeight: '800' },
   playButton: {
     width: 62, height: 62, borderRadius: 31,
-    backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#F5F7FA', alignItems: 'center', justifyContent: 'center',
+    padding: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.24)',
+    shadowColor: '#64D2FF', shadowOpacity: 0.48, shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 }, elevation: 8,
   },
   playButtonDisabled: { opacity: 0.65 },
-  playButtonText: { color: '#121212', fontSize: 20, fontWeight: '900' },
+  playButtonText: { color: '#06080F', fontSize: 20, fontWeight: '900' },
   bottomActionStrip: {
     minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 2,
   },
   offlineStatus: { flexDirection: 'row', alignItems: 'center' },
-  offlineCheck: { color: '#1DB954', fontSize: 13, fontWeight: '900', marginRight: 5 },
-  offlineStatusText: { color: '#1DB954', fontSize: 10, fontWeight: '800' },
+  offlineCheck: { color: '#30D158', fontSize: 13, fontWeight: '900', marginRight: 5 },
+  offlineStatusText: { color: '#30D158', fontSize: 10, fontWeight: '800' },
   bottomActionButtons: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  bottomActionButton: { minHeight: 30, justifyContent: 'center' },
-  bottomActionText: { color: '#B3B3B3', fontSize: 10, fontWeight: '700' },
+  bottomActionButton: {
+    minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 5, paddingHorizontal: 9, borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+  },
+  bottomActionText: { color: 'rgba(245,247,250,0.58)', fontSize: 10, fontWeight: '700' },
   trackListContent: { paddingBottom: 16 },
-  lyricPressable: { width: '100%' },
-  lyricRowInner: { width: '100%', minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  lyricPressable: { width: '100%', overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 3 },
+  lyricRowInner: { width: '100%', minHeight: 36, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  lyricAnimatedInner: { width: '100%', alignItems: 'center', justifyContent: 'center' },
   lyricLine: {
     flex: 1, flexShrink: 1, maxWidth: '100%',
-    color: 'rgba(255,255,255,0.67)', fontSize: 15, lineHeight: 24,
-    marginVertical: 6, textAlign: 'center', fontWeight: '600',
+    color: 'rgba(245,247,250,0.67)', fontSize: 15, lineHeight: 24,
+    marginVertical: 4, paddingHorizontal: 4, textAlign: 'center', fontWeight: '600',
   },
   activeLyricLine: {
-    color: '#FFFFFF', fontSize: 18, lineHeight: 27, fontWeight: '900',
+    color: '#F5F7FA', fontSize: 18, lineHeight: 27, fontWeight: '900',
+    textShadowColor: 'rgba(100,210,255,0.4)', textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 6,
   },
-  mutedText: { color: 'rgba(255,255,255,0.56)', fontSize: 13, textAlign: 'center' },
+  mutedText: { color: 'rgba(245,247,250,0.56)', fontSize: 13, textAlign: 'center' },
   lyricErrorText: { color: '#FF9F68', fontSize: 12, lineHeight: 20 },
   emptyPlayer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginBottom: 6 },
-  sectionTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginBottom: 10 },
+  emptyTitle: { color: '#F5F7FA', fontSize: 18, fontWeight: '800', marginBottom: 6 },
+  sectionTitle: { color: '#F5F7FA', fontSize: 16, fontWeight: '800', marginBottom: 10 },
   songRow: {
-    minHeight: 62, flexDirection: 'row', alignItems: 'center', backgroundColor: '#181818',
-    borderRadius: 6, marginBottom: 2, paddingHorizontal: 8,
+    minHeight: 62, flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.045)',
+    borderRadius: 16, marginBottom: 5, paddingHorizontal: 8,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
   },
-  selectedSongRow: { backgroundColor: '#282828' },
+  selectedSongRow: { backgroundColor: 'rgba(100,210,255,0.10)', borderColor: 'rgba(100,210,255,0.25)' },
   smallArtwork: {
-    width: 44, height: 44, borderRadius: 4, backgroundColor: '#282828',
+    width: 44, height: 44, padding: 10, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
   },
-  selectedArtwork: { backgroundColor: '#1DB954' },
-  smallArtworkText: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
+  selectedArtwork: { backgroundColor: 'rgba(100,210,255,0.28)' },
+  smallArtworkImage: { ...StyleSheet.absoluteFillObject, borderRadius: 12 },
+  smallArtworkText: { color: '#F5F7FA', fontSize: 20, fontWeight: '900' },
   songTextWrap: { flex: 1, minWidth: 0, marginHorizontal: 10 },
-  songTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  songArtist: { color: '#B3B3B3', fontSize: 11, marginTop: 4 },
-  selectedText: { color: '#1DB954' },
+  songTitle: { color: '#F5F7FA', fontSize: 14, fontWeight: '700' },
+  songArtist: { color: 'rgba(245,247,250,0.62)', fontSize: 11, marginTop: 4 },
+  selectedText: { color: '#64D2FF' },
   queueTrackButton: {
-    width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+    width: 38, height: 38, padding: 8, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  queueTrackText: { color: '#FFFFFF', fontSize: 28, fontWeight: '400' },
+  queueTrackText: { color: '#F5F7FA', fontSize: 28, fontWeight: '400' },
   jumpButton: {
     height: 34, minWidth: 48, borderRadius: 17, marginHorizontal: 4,
     backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center',
   },
-  jumpText: { color: 'rgba(255,255,255,0.82)', fontSize: 11, fontWeight: '800' },
+  jumpText: { color: 'rgba(245,247,250,0.82)', fontSize: 11, fontWeight: '800' },
   manualSearchToggleRow: {
     height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
-  manualSearchHint: { color: 'rgba(255,255,255,0.48)', fontSize: 11 },
+  manualSearchHint: { color: 'rgba(245,247,250,0.48)', fontSize: 11 },
   searchLyricsButton: {
-    height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(29,185,84,0.55)',
+    height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(100,210,255,0.42)',
     paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center',
   },
-  searchLyricsButtonText: { color: '#1DB954', fontSize: 11, fontWeight: '800' },
+  searchLyricsButtonText: { color: '#64D2FF', fontSize: 11, fontWeight: '800' },
   manualSearchPanel: {
-    height: 290, borderRadius: 20, overflow: 'hidden', padding: 10, marginBottom: 10,
+    height: 290, borderRadius: 24, overflow: 'hidden', padding: 10, marginBottom: 10,
     backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
+    borderColor: 'rgba(255,255,255,0.17)',
   },
   lyricSearchHeader: { height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   lyricSearchBackButton: { height: 30, paddingHorizontal: 8, justifyContent: 'center' },
-  lyricSearchBackText: { color: '#1DB954', fontSize: 12, fontWeight: '800' },
-  lyricSearchTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  lyricSearchBackText: { color: '#64D2FF', fontSize: 12, fontWeight: '800' },
+  lyricSearchTitle: { color: '#F5F7FA', fontSize: 13, fontWeight: '800' },
   manualSearchRow: { flexDirection: 'row', alignItems: 'center' },
   manualSearchInput: {
-    flex: 1, height: 38, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)',
-    color: '#FFFFFF', paddingHorizontal: 11, fontSize: 12,
+    flex: 1, height: 38, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+    color: '#F5F7FA', paddingHorizontal: 11, fontSize: 12,
   },
   manualSearchSubmit: {
     height: 38, minWidth: 64, borderRadius: 12, marginLeft: 7,
-    backgroundColor: '#1DB954', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#64D2FF', alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)',
   },
   manualSearchDisabled: { opacity: 0.45 },
-  manualSearchSubmitText: { color: '#121212', fontSize: 12, fontWeight: '900' },
+  manualSearchSubmitText: { color: '#06080F', fontSize: 12, fontWeight: '900' },
   manualResultsList: { flex: 1, marginTop: 4 },
   manualResultsContent: { paddingBottom: 18 },
   pasteLyricsSection: { marginTop: 10 },
-  pasteLyricsTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  pasteLyricsTitle: { color: '#F5F7FA', fontSize: 12, fontWeight: '800', marginBottom: 6 },
   pasteLyricsInput: {
     height: 92, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8,
-    backgroundColor: 'rgba(255,255,255,0.08)', color: '#FFFFFF', fontSize: 12,
+    backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+    color: '#F5F7FA', fontSize: 12,
   },
   savePastedButton: {
     height: 36, borderRadius: 18, marginTop: 8, alignSelf: 'flex-end',
-    paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1DB954',
+    paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#64D2FF',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)',
   },
-  savePastedText: { color: '#121212', fontSize: 12, fontWeight: '900' },
+  savePastedText: { color: '#06080F', fontSize: 12, fontWeight: '900' },
   manualResultRow: {
     minHeight: 48, marginTop: 7, borderRadius: 12, paddingHorizontal: 10,
-    flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.05)',
+    flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
   manualResultTextWrap: { flex: 1, marginRight: 8 },
-  manualResultTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  manualResultArtist: { color: 'rgba(255,255,255,0.52)', fontSize: 10, marginTop: 2 },
-  syncBadge: { borderRadius: 10, backgroundColor: 'rgba(29,185,84,0.16)', paddingHorizontal: 7, paddingVertical: 4 },
+  manualResultTitle: { color: '#F5F7FA', fontSize: 12, fontWeight: '800' },
+  manualResultArtist: { color: 'rgba(245,247,250,0.52)', fontSize: 10, marginTop: 2 },
+  syncBadge: { borderRadius: 10, backgroundColor: 'rgba(48,209,88,0.16)', paddingHorizontal: 7, paddingVertical: 4 },
   plainBadge: { backgroundColor: 'rgba(255,255,255,0.10)' },
-  syncBadgeText: { color: '#1DB954', fontSize: 9, fontWeight: '900' },
+  syncBadgeText: { color: '#30D158', fontSize: 9, fontWeight: '900' },
   menuButton: {
     height: 36, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
     borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
   },
-  menuIcon: { color: '#FFFFFF', fontSize: 16, marginRight: 5 },
-  menuText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  menuIcon: { color: '#F5F7FA', fontSize: 16, marginRight: 5 },
+  menuText: { color: '#F5F7FA', fontSize: 12, fontWeight: '800' },
   topBadgeWrap: { alignItems: 'flex-end', marginLeft: 8 },
   cacheBadge: {
     height: 20, borderRadius: 10, paddingHorizontal: 7, marginBottom: 5,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(29,185,84,0.14)',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(48,209,88,0.14)',
   },
-  cacheBadgeText: { color: '#1DB954', fontSize: 9, fontWeight: '900' },
-  libraryScreen: { flex: 1, backgroundColor: '#121212' },
+  cacheBadgeText: { color: '#30D158', fontSize: 9, fontWeight: '900' },
+  libraryScreen: { flex: 1, backgroundColor: '#06080F' },
   libraryContent: { flex: 1, paddingHorizontal: 16, paddingTop: 5, paddingBottom: 8 },
   drawerHeader: {
     height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -1691,22 +1835,22 @@ const styles = StyleSheet.create({
   libraryTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   libraryAvatar: {
     width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#1DB954',
+    backgroundColor: '#64D2FF', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)',
   },
-  libraryAvatarText: { color: '#121212', fontSize: 12, fontWeight: '900' },
-  drawerTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', letterSpacing: -0.4 },
+  drawerTitle: { color: '#F5F7FA', fontSize: 22, fontWeight: '900', letterSpacing: -0.4 },
   drawerClose: {
     width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#282828',
+    backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
   },
-  drawerCloseText: { color: '#FFFFFF', fontSize: 20, lineHeight: 23 },
+  drawerCloseText: { color: '#F5F7FA', fontSize: 20, lineHeight: 23 },
   librarySearchBox: {
-    height: 40, borderRadius: 8, marginBottom: 10, paddingHorizontal: 10,
-    flexDirection: 'row', alignItems: 'center', backgroundColor: '#282828',
+    height: 40, borderRadius: 16, marginBottom: 10, paddingHorizontal: 10,
+    flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  searchIcon: { color: '#B3B3B3', fontSize: 22, marginRight: 7 },
+  searchIcon: { color: 'rgba(245,247,250,0.62)', fontSize: 22, marginRight: 7 },
   trackSearchInput: {
-    flex: 1, height: 40, padding: 0, color: '#FFFFFF', fontSize: 12,
+    flex: 1, height: 40, padding: 0, color: '#F5F7FA', fontSize: 12,
   },
   phoneScanRow: {
     minHeight: 34, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
@@ -1715,10 +1859,10 @@ const styles = StyleSheet.create({
   phoneScanButton: {
     height: 28, borderRadius: 14, paddingHorizontal: 12,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#1DB954',
+    backgroundColor: '#64D2FF',
   },
-  phoneScanText: { color: '#121212', fontSize: 10, fontWeight: '900' },
-  phoneScanStatus: { color: '#B3B3B3', fontSize: 10, flexShrink: 1 },
+  phoneScanText: { color: '#06080F', fontSize: 10, fontWeight: '900' },
+  phoneScanStatus: { color: 'rgba(245,247,250,0.62)', fontSize: 10, flexShrink: 1 },
   phoneScanBlocked: { color: '#FF9F68' },
   openSettingsButton: {
     height: 27, borderRadius: 14, paddingHorizontal: 10, justifyContent: 'center',
@@ -1732,57 +1876,64 @@ const styles = StyleSheet.create({
   sortPill: {
     height: 29, borderRadius: 15, paddingHorizontal: 13,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#282828',
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  sortPillActive: { backgroundColor: '#FFFFFF' },
-  sortPillText: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
-  sortPillTextActive: { color: '#121212' },
+  sortPillActive: { backgroundColor: 'rgba(100,210,255,0.18)', borderColor: 'rgba(100,210,255,0.40)' },
+  sortPillText: { color: '#F5F7FA', fontSize: 10, fontWeight: '600' },
+  sortPillTextActive: { color: '#64D2FF' },
   artistFilterPill: {
     alignSelf: 'flex-start', height: 28, borderRadius: 14, paddingHorizontal: 10,
     marginBottom: 7, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(29,185,84,0.15)',
+    backgroundColor: 'rgba(48,209,88,0.12)', borderWidth: 1, borderColor: 'rgba(48,209,88,0.25)',
   },
-  artistFilterText: { color: '#1DB954', fontSize: 10, fontWeight: '800' },
+  artistFilterContent: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  artistFilterText: { color: '#30D158', fontSize: 10, fontWeight: '800' },
   libraryTrackList: { flex: 1 },
   miniPlayer: {
     height: 60, flexShrink: 0, justifyContent: 'center', paddingHorizontal: 8, marginTop: 7,
-    borderRadius: 8, backgroundColor: '#282828', borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)', overflow: 'hidden',
+    borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)', overflow: 'hidden',
   },
   miniPlayerTopRow: { flexDirection: 'row', alignItems: 'center', height: 56 },
   miniPlayerMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
   miniArtwork: {
-    width: 40, height: 40, borderRadius: 5, marginRight: 9,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: '#143320',
+    width: 40, height: 40, borderRadius: 12, marginRight: 9,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(48,209,88,0.18)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', overflow: 'hidden',
   },
-  miniArtworkText: { color: '#FFFFFF', fontSize: 19, fontWeight: '900' },
+  miniArtworkImage: { ...StyleSheet.absoluteFillObject, borderRadius: 12 },
   miniTextWrap: { flex: 1, minWidth: 0 },
-  miniTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  miniArtist: { color: '#B3B3B3', fontSize: 10, marginTop: 3 },
-  miniPlayButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
-  miniPlayText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  miniTitle: { color: '#F5F7FA', fontSize: 12, fontWeight: '700' },
+  miniArtist: { color: 'rgba(245,247,250,0.62)', fontSize: 10, marginTop: 3 },
+  miniPlayButton: {
+    width: 40, height: 44, padding: 10, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+  },
+  miniPlayText: { color: '#F5F7FA', fontSize: 18, fontWeight: '800' },
   miniProgressTrack: {
     position: 'absolute', bottom: 0, left: 8, right: 8, height: 2,
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
-  miniProgressFill: { height: 2, backgroundColor: '#FFFFFF' },
-  lyricsSearchScreen: { flex: 1, backgroundColor: '#121212', paddingHorizontal: 16, paddingTop: 8 },
+  miniProgressFill: { height: 2, backgroundColor: '#64D2FF' },
+  lyricsSearchScreen: { flex: 1, backgroundColor: '#06080F', paddingHorizontal: 16, paddingTop: 8 },
   lyricsSearchHeader: {
     height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: 8,
   },
-  lyricsBackButton: { width: 72, height: 38, justifyContent: 'center' },
-  lyricsBackText: { color: '#B3B3B3', fontSize: 12, fontWeight: '800' },
-  lyricsSearchTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  lyricsBackButton: { width: 72, height: 38, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  lyricsBackText: { color: 'rgba(245,247,250,0.62)', fontSize: 12, fontWeight: '800' },
+  lyricsSearchTitle: { color: '#F5F7FA', fontSize: 14, fontWeight: '900' },
   lyricsHeaderSpacer: { width: 72 },
   lyricsSearchInputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   lyricsSearchInput: {
-    flex: 1, height: 42, borderRadius: 8, paddingHorizontal: 12,
-    backgroundColor: '#282828', color: '#FFFFFF', fontSize: 12,
+    flex: 1, height: 42, borderRadius: 16, paddingHorizontal: 12,
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+    color: '#F5F7FA', fontSize: 12,
   },
   lyricsSearchResults: { flex: 1 },
   lyricsResultsHeading: {
-    color: '#B3B3B3', fontSize: 10, fontWeight: '800', letterSpacing: 1.1,
+    color: 'rgba(245,247,250,0.62)', fontSize: 10, fontWeight: '800', letterSpacing: 1.1,
     marginBottom: 8, marginTop: 2,
   },
   searchEmptyMessage: { marginTop: 10 },
@@ -1790,47 +1941,53 @@ const styles = StyleSheet.create({
   optionsBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.70)' },
   optionsSheet: {
     paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, borderTopLeftRadius: 26,
-    borderTopRightRadius: 26, backgroundColor: '#282828',
+    borderTopRightRadius: 26, backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', overflow: 'hidden',
   },
   sheetHandle: {
     alignSelf: 'center', width: 40, height: 4, borderRadius: 2,
     backgroundColor: 'rgba(255,255,255,0.28)', marginBottom: 17,
   },
-  optionsTrackTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
-  optionsTrackArtist: { color: '#B3B3B3', fontSize: 11, marginTop: 3, marginBottom: 12 },
+  optionsTrackTitle: { color: '#F5F7FA', fontSize: 14, fontWeight: '900' },
+  optionsTrackArtist: { color: 'rgba(245,247,250,0.62)', fontSize: 11, marginTop: 3, marginBottom: 12 },
   optionsAction: {
     minHeight: 48, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
-    borderRadius: 10,
+    borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  optionsActionIcon: { width: 32, color: '#FFFFFF', fontSize: 20 },
-  optionsActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  optionsActionIcon: { width: 32, color: '#64D2FF', fontSize: 20 },
+  optionsActionText: { color: '#F5F7FA', fontSize: 13, fontWeight: '700' },
   sheetCancelButton: {
     height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.10)', marginTop: 9,
+    backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)', marginTop: 9,
   },
-  sheetCancelText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  sheetCancelText: { color: '#F5F7FA', fontSize: 11, fontWeight: '800' },
   metaModalBackdrop: {
     flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24,
     backgroundColor: 'rgba(0,0,0,0.62)',
   },
   metaModalCard: {
-    width: '100%', maxWidth: 420, borderRadius: 16, overflow: 'hidden', padding: 16,
-    backgroundColor: '#282828', borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)',
+    width: '100%', maxWidth: 420, borderRadius: 24, overflow: 'hidden', padding: 16,
+    backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.20)',
   },
-  metaModalTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', marginBottom: 12 },
+  metaModalTitle: { color: '#F5F7FA', fontSize: 18, fontWeight: '900', marginBottom: 12 },
   metaInput: {
-    height: 44, borderRadius: 12, marginBottom: 9, paddingHorizontal: 12,
-    backgroundColor: '#181818', color: '#FFFFFF', fontSize: 13,
+    height: 44, borderRadius: 14, marginBottom: 9, paddingHorizontal: 12,
+    backgroundColor: 'rgba(0,0,0,0.24)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
+    color: '#F5F7FA', fontSize: 13,
   },
   metaModalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 },
   metaCancelButton: {
     height: 38, borderRadius: 19, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
   },
-  metaCancelText: { color: '#B3B3B3', fontSize: 12, fontWeight: '800' },
+  metaCancelText: { color: 'rgba(245,247,250,0.62)', fontSize: 12, fontWeight: '800' },
   metaSaveButton: {
     height: 38, borderRadius: 19, paddingHorizontal: 18, marginLeft: 6,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: '#1DB954',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#64D2FF',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)',
   },
-  metaSaveText: { color: '#121212', fontSize: 12, fontWeight: '900' },
-  drawerEmpty: { color: '#B3B3B3', textAlign: 'center', marginTop: 24, fontSize: 13 },
+  metaSaveText: { color: '#06080F', fontSize: 12, fontWeight: '900' },
+  drawerEmpty: { color: 'rgba(245,247,250,0.62)', textAlign: 'center', marginTop: 24, fontSize: 13 },
 });
