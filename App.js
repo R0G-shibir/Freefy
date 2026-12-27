@@ -11,7 +11,7 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import ScaleTouchable from './src/components/ScaleTouchable';
 import AnimatedLyricLine from './src/components/AnimatedLyricLine';
 import LibraryModal from './src/components/LibraryModal';
@@ -22,15 +22,23 @@ import usePhoneAudioLibrary from './src/hooks/usePhoneAudioLibrary';
 import {
   fetchAndCacheLyrics,
   loadCachedLyrics,
+  loadIndexedTrackIds,
   loadJsonFile,
   PLAY_HISTORY_FILE,
+  saveIndexedTrackIds,
   saveLyricsToCache,
   savePlayHistory,
   saveTrackMetadata,
   searchLyricsManually,
   TRACK_META_FILE,
 } from './src/services/lyricsStorage';
-import { formatTime, parseLRC } from './src/utils/format';
+import {
+  AI_METADATA_BATCH_SIZE,
+  fetchAiMetadataBatch,
+  isAiMetadataConfigured,
+} from './src/services/metadataEnrichment';
+import { writeTrackTags } from './src/services/trackTagWriter';
+import { formatTime, formatTrackQuery, parseLRC } from './src/utils/format';
 import styles from './src/theme/liquidGlassStyles';
 
 const FALLBACK_ARTWORK = require('./assets/images/artwork-fallback.png');
@@ -59,6 +67,10 @@ function MusicApp() {
   const [editMetaOpen, setEditMetaOpen] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editArtist, setEditArtist] = useState('');
+  const [editAlbumName, setEditAlbumName] = useState('');
+  const [editMetaError, setEditMetaError] = useState('');
+  const [loadingMetadataAi, setLoadingMetadataAi] = useState(false);
+  const [metadataLoaded, setMetadataLoaded] = useState(false);
   const [albumName, setAlbumName] = useState('');
   const insets = useSafeAreaInsets();
   const lyricsRef = useRef(null);
@@ -66,6 +78,11 @@ function MusicApp() {
   const shouldAutoPlayRef = useRef(null);
   const finishHandledRef = useRef(false);
   const currentSongRef = useRef(null);
+  const trackMetaRef = useRef({});
+  const indexedTrackIdsRef = useRef({});
+  const metadataIndexQueueRef = useRef(Promise.resolve());
+  const metadataIndexingIdsRef = useRef(new Set());
+  const metadataAiRequestRef = useRef(0);
   const playNextQueueRef = useRef([]);
   const advanceRef = useRef(null);
   const lastRecordedPlayRef = useRef('');
@@ -96,18 +113,147 @@ function MusicApp() {
     });
   }, []);
 
+  const clearLyrics = useCallback((clearAlbum = false) => {
+    setSyncedLyrics([]);
+    setPlainLyrics('');
+    if (clearAlbum) setAlbumName('');
+  }, []);
+
+  const refreshLyricsForMetadata = useCallback(async (track, updateCurrent = false) => {
+    const isCurrentTrack = updateCurrent && currentSongRef.current?.id === track.id;
+    const requestId = isCurrentTrack ? ++lyricsRequestRef.current : null;
+    const metadata = trackMetaRef.current[track.id] || {};
+    const display = {
+      ...track,
+      title: track.title || metadata.title,
+      artist: track.artist || metadata.artist,
+      albumName: track.albumName || metadata.albumName || '',
+      duration: Number(track.duration) > 0
+        ? Number(track.duration)
+        : isCurrentTrack && Number(status?.duration) > 0
+          ? Number(status.duration)
+          : 0,
+      lyricOffsetSec: Number(metadata.lyricOffsetSec) || 0,
+    };
+    const lyricsTrack = {
+      ...display,
+      query: [display.title, display.artist, display.albumName].filter(Boolean).join(' '),
+    };
+    if (isCurrentTrack) {
+      setLoadingLyrics(true);
+      setLyricError('');
+    }
+
+    try {
+      const lyrics = await fetchAndCacheLyrics(lyricsTrack, { preferFresh: true });
+      if (!isCurrentTrack || requestId !== lyricsRequestRef.current
+        || currentSongRef.current?.id !== track.id) return;
+      if (lyrics?.syncedLyrics || lyrics?.plainLyrics) {
+        applyLyrics(lyrics);
+        setLyricSource('Saved Offline');
+      } else {
+        clearLyrics();
+        setLyricError('No synced or plain lyrics were found for the enriched metadata.');
+        setLyricSource(null);
+      }
+    } catch (error) {
+      if (!isCurrentTrack || requestId !== lyricsRequestRef.current
+        || currentSongRef.current?.id !== track.id) {
+        console.warn('Metadata-driven lyrics lookup failed:', error);
+        return;
+      }
+      console.warn('Metadata-driven lyrics lookup failed:', error);
+      setLyricError('Lyrics lookup failed. Check your network connection or search manually.');
+      setLyricSource(null);
+    } finally {
+      if (isCurrentTrack && requestId === lyricsRequestRef.current
+        && currentSongRef.current?.id === track.id) {
+        setLoadingLyrics(false);
+      }
+    }
+  }, [clearLyrics, status?.duration]);
+
   useEffect(() => {
     let mounted = true;
     Promise.all([
       loadJsonFile(TRACK_META_FILE, 'Track metadata'),
       loadJsonFile(PLAY_HISTORY_FILE, 'Play history'),
-    ]).then(([metadata, history]) => {
+      loadIndexedTrackIds(),
+    ]).then(([metadata, history, indexedIds]) => {
       if (!mounted) return;
+      trackMetaRef.current = metadata;
+      indexedTrackIdsRef.current = indexedIds;
       setTrackMeta(metadata);
       setPlayHistory(history);
+      setMetadataLoaded(true);
     });
     return () => { mounted = false; };
   }, []);
+
+  useEffect(() => {
+    if (!metadataLoaded || !isAiMetadataConfigured() || !allTracks.length) return;
+    const newTracks = allTracks.filter((track) => (
+      !indexedTrackIdsRef.current[track.id]
+      && !metadataIndexingIdsRef.current.has(track.id)
+    ));
+    if (!newTracks.length) return;
+    newTracks.forEach((track) => metadataIndexingIdsRef.current.add(track.id));
+
+    const indexBatch = async () => {
+      for (let offset = 0; offset < newTracks.length; offset += AI_METADATA_BATCH_SIZE) {
+        const batch = newTracks.slice(offset, offset + AI_METADATA_BATCH_SIZE);
+        try {
+          const results = await fetchAiMetadataBatch(batch);
+          if (!results.size) continue;
+
+          const nextMeta = { ...trackMetaRef.current };
+          for (const track of batch) {
+            const suggestion = results.get(track.id);
+            if (!suggestion) continue;
+            const existing = nextMeta[track.id] || {};
+            if (existing.userEdited) continue;
+            nextMeta[track.id] = {
+              ...existing,
+              title: existing.title || suggestion.title,
+              artist: existing.artist || suggestion.artist,
+              albumName: existing.albumName || suggestion.albumName,
+            };
+          }
+          await saveTrackMetadata(nextMeta);
+          trackMetaRef.current = nextMeta;
+          setTrackMeta(nextMeta);
+          for (const track of batch) {
+            const metadata = results.has(track.id) ? nextMeta[track.id] : null;
+            if (metadata) {
+              await writeTrackTags(track, metadata).catch((error) => {
+                console.warn('Best-effort audio tag update failed:', error);
+              });
+              refreshLyricsForMetadata(
+                { ...track, ...metadata },
+                currentSongRef.current?.id === track.id
+              ).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
+            }
+          }
+
+          const nextIndexedIds = { ...indexedTrackIdsRef.current };
+          for (const id of results.keys()) {
+            nextIndexedIds[id] = new Date().toISOString();
+          }
+          await saveIndexedTrackIds(nextIndexedIds);
+          indexedTrackIdsRef.current = nextIndexedIds;
+        } catch (error) {
+          console.warn('Incremental AI metadata indexing failed:', error);
+        } finally {
+          batch.forEach((track) => metadataIndexingIdsRef.current.delete(track.id));
+        }
+      }
+    };
+
+    const queuedIndex = metadataIndexQueueRef.current.then(indexBatch);
+    metadataIndexQueueRef.current = queuedIndex.catch((error) => {
+      console.warn('AI metadata indexing queue failed:', error);
+    });
+  }, [allTracks, metadataLoaded, refreshLyricsForMetadata]);
 
   useEffect(() => {
     setAudioModeAsync({
@@ -141,7 +287,7 @@ function MusicApp() {
   }, [status?.playing, currentSong, recordTrackPlayed]);
 
   const applyLyrics = (lyrics) => {
-    setAlbumName(lyrics?.albumName?.trim() || '');
+    setAlbumName((currentAlbum) => lyrics?.albumName?.trim() || currentAlbum || '');
     setSyncedLyrics(lyrics?.syncedLyrics ? parseLRC(lyrics.syncedLyrics) : []);
     setPlainLyrics(lyrics?.plainLyrics || '');
     setLyricError(
@@ -157,11 +303,15 @@ function MusicApp() {
     setPastedLyrics('');
   }, []);
 
+  const openTracks = useCallback(() => {
+    setTrackQuery('');
+    setTracksOpen(true);
+  }, [setTrackQuery]);
+
   const openLyricSearch = () => {
     if (!currentSong) return;
-    setManualQuery(`${currentSong.title} ${currentSong.artist}`.trim());
-    setManualResults([]);
-    setPastedLyrics('');
+    setManualQuery(formatTrackQuery(currentSong));
+    closeLyricSearch();
     setLyricError('');
     setSearchLyricsOpen(true);
   };
@@ -171,11 +321,15 @@ function MusicApp() {
     const display = getDisplayTrack(currentSong);
     setEditTitle(display.title);
     setEditArtist(display.artist);
+    setEditAlbumName(display.albumName || albumName || '');
+    setEditMetaError('');
     setEditMetaOpen(true);
   };
 
   const closeTopmostSurface = useCallback(() => {
     if (editMetaOpen) {
+      metadataAiRequestRef.current += 1;
+      setLoadingMetadataAi(false);
       setEditMetaOpen(false);
     } else if (optionsOpen) {
       setOptionsOpen(false);
@@ -184,10 +338,10 @@ function MusicApp() {
     } else if (tracksOpen) {
       setTracksOpen(false);
     } else {
-      return false;
+      openTracks();
     }
     return true;
-  }, [closeLyricSearch, editMetaOpen, optionsOpen, searchLyricsOpen, tracksOpen]);
+  }, [closeLyricSearch, editMetaOpen, openTracks, optionsOpen, searchLyricsOpen, tracksOpen]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', closeTopmostSurface);
@@ -196,29 +350,86 @@ function MusicApp() {
 
   const saveTrackMeta = async () => {
     if (!currentSong) return;
+    metadataAiRequestRef.current += 1;
+    setLoadingMetadataAi(false);
     const title = editTitle.trim();
     const artist = editArtist.trim();
-    if (!title && !artist) return;
+    const album = editAlbumName.trim();
 
     const display = getDisplayTrack(currentSong);
     const nextMeta = {
       ...trackMeta,
       [currentSong.id]: {
+        ...(trackMeta[currentSong.id] || {}),
         title: title || display.title,
         artist: artist || display.artist,
+        albumName: album || display.albumName || '',
+        userEdited: true,
       },
     };
+    trackMetaRef.current = nextMeta;
     setTrackMeta(nextMeta);
-    setEditMetaOpen(false);
     const nextTitle = title || display.title;
     const nextArtist = artist || display.artist;
+    const nextAlbum = album || display.albumName || '';
     setCurrentSong((song) => song ? {
       ...song,
       title: nextTitle,
       artist: nextArtist,
-      query: `${nextTitle} ${nextArtist}`.trim(),
+      albumName: nextAlbum,
+      query: formatTrackQuery({ title: nextTitle, artist: nextArtist }),
     } : song);
-    await saveTrackMetadata(nextMeta);
+    setAlbumName(nextAlbum);
+    setEditMetaError('');
+    try {
+      await saveTrackMetadata(nextMeta);
+      writeTrackTags(currentSong, {
+        title: nextTitle,
+        artist: nextArtist,
+        albumName: nextAlbum,
+      }).catch((error) => console.warn('Best-effort audio tag update failed:', error));
+      setEditMetaOpen(false);
+    } catch (error) {
+      console.warn('Track metadata update failed:', error);
+      setEditMetaError('Metadata is updated in this session but could not be saved to storage.');
+    }
+  };
+
+  const autoFillTrackMetadata = async () => {
+    if (!currentSong) return;
+    const track = {
+      ...currentSong,
+      title: editTitle.trim() || getDisplayTrack(currentSong).title,
+      filename: currentSong.filename || currentSong.title,
+    };
+    const requestId = ++metadataAiRequestRef.current;
+    setLoadingMetadataAi(true);
+    setEditMetaError('');
+    try {
+      const results = await fetchAiMetadataBatch([track]);
+      const suggestion = results.get(track.id);
+      if (!suggestion) throw new Error('AI did not return valid metadata for this track.');
+      if (requestId !== metadataAiRequestRef.current) return;
+      setEditTitle(suggestion.title);
+      setEditArtist(suggestion.artist);
+      setEditAlbumName(suggestion.albumName);
+      refreshLyricsForMetadata({
+        ...currentSong,
+        title: suggestion.title,
+        artist: suggestion.artist,
+        albumName: suggestion.albumName,
+        duration: Number(currentSong.duration) > 0
+          ? currentSong.duration
+          : status?.duration || 0,
+      }, true).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
+    } catch (error) {
+      if (requestId === metadataAiRequestRef.current) {
+        const message = error instanceof Error ? error.message : String(error);
+        setEditMetaError(message || 'AI metadata lookup failed. Please try again.');
+      }
+    } finally {
+      if (requestId === metadataAiRequestRef.current) setLoadingMetadataAi(false);
+    }
   };
 
   const searchLyrics = async () => {
@@ -283,31 +494,39 @@ function MusicApp() {
   };
 
   const handleSelectSong = async (song) => {
+    const displaySong = {
+      ...song,
+      ...getDisplayTrack(song),
+    };
     const requestId = ++lyricsRequestRef.current;
-    shouldAutoPlayRef.current = song.id;
-    lastRecordedPlayRef.current = song.id;
+    shouldAutoPlayRef.current = displaySong.id;
+    lastRecordedPlayRef.current = displaySong.id;
     finishHandledRef.current = false;
-    player.replace(song.source || song.uri);
+    player.replace(displaySong.source || displaySong.uri);
     player.play();
-    setCurrentSong(song);
-    setSyncedLyrics([]);
-    setPlainLyrics('');
-    setAlbumName('');
+    setCurrentSong(displaySong);
+    clearLyrics(true);
+    setAlbumName(displaySong.albumName || '');
     setLyricSource(null);
-    setSearchLyricsOpen(false);
-    setManualResults([]);
+    closeLyricSearch();
     setLyricError('');
     setLoadingLyrics(true);
-    setManualQuery(`${song.title} ${song.artist}`.trim());
+    setManualQuery(formatTrackQuery(displaySong));
 
     try {
-      const cached = await loadCachedLyrics(song);
+      const cached = await loadCachedLyrics(displaySong);
       if (requestId !== lyricsRequestRef.current) return;
       if (cached) {
         applyLyrics(cached);
         setLyricSource('Saved Offline');
       } else {
-        const fetched = await fetchAndCacheLyrics(song);
+        const lyricsTrack = {
+          ...displaySong,
+          query: [displaySong.title, displaySong.artist, displaySong.albumName]
+            .filter(Boolean)
+            .join(' '),
+        };
+        const fetched = await fetchAndCacheLyrics(lyricsTrack);
         if (requestId !== lyricsRequestRef.current) return;
         if (fetched?.syncedLyrics || fetched?.plainLyrics) {
           applyLyrics(fetched);
@@ -315,7 +534,7 @@ function MusicApp() {
         } else {
           applyLyrics(null);
           setLyricSource(null);
-          setManualQuery(`${song.title} ${song.artist}`.trim());
+          setManualQuery(formatTrackQuery(displaySong));
           setSearchLyricsOpen(true);
         }
       }
@@ -419,14 +638,32 @@ function MusicApp() {
   };
 
   const activeLineIndex = useMemo(() => {
-    if (!syncedLyrics.length || !status?.currentTime) return -1;
+    if (!syncedLyrics.length || !Number.isFinite(status?.currentTime)) return -1;
+    const offset = Number(trackMeta[currentSong?.id]?.lyricOffsetSec) || 0;
+    const lyricTime = status.currentTime + offset;
     let index = -1;
     for (let i = 0; i < syncedLyrics.length; i += 1) {
-      if (status.currentTime >= syncedLyrics[i].time) index = i;
+      if (lyricTime >= syncedLyrics[i].time) index = i;
       else break;
     }
     return index;
-  }, [syncedLyrics, status?.currentTime]);
+  }, [currentSong?.id, syncedLyrics, status?.currentTime, trackMeta]);
+
+  const nudgeLyricsOffset = (amount) => {
+    if (!currentSong) return;
+    const existing = trackMetaRef.current[currentSong.id] || {};
+    const currentOffset = Number(existing.lyricOffsetSec) || 0;
+    const nextOffset = Math.round((currentOffset + amount) * 10) / 10;
+    const nextMeta = {
+      ...trackMetaRef.current,
+      [currentSong.id]: { ...existing, lyricOffsetSec: nextOffset },
+    };
+    trackMetaRef.current = nextMeta;
+    setTrackMeta(nextMeta);
+    saveTrackMetadata(nextMeta).catch((error) => {
+      console.warn('Lyric offset save failed:', error);
+    });
+  };
 
   const pauseLyricAutoScroll = () => {
     if (autoScrollPauseRef.current) clearTimeout(autoScrollPauseRef.current);
@@ -454,6 +691,7 @@ function MusicApp() {
 
   const duration = status?.duration || 0;
   const currentTime = status?.currentTime || 0;
+  const currentLyricOffset = Number(trackMeta[currentSong?.id]?.lyricOffsetSec) || 0;
 
   useEffect(() => {
     if (!isScrubbing) {
@@ -481,10 +719,6 @@ function MusicApp() {
     setIsScrubbing(false);
   };
 
-  const openTracks = () => {
-    setTrackQuery('');
-    setTracksOpen(true);
-  };
   const cycleRepeatMode = () => {
     setRepeatMode((mode) => (mode === 'Off' ? 'All' : mode === 'All' ? 'One' : 'Off'));
   };
@@ -569,7 +803,9 @@ function MusicApp() {
                 {currentSong ? getDisplayTrack(currentSong).artist : 'Open Your Library'}
               </Text>
               <Text style={styles.nowAlbum} numberOfLines={1}>
-                {currentSong ? albumName || currentSong.albumName || 'Phone storage' : 'Local music library'}
+                {currentSong
+                  ? albumName || getDisplayTrack(currentSong).albumName || 'Phone storage'
+                  : 'Local music library'}
               </Text>
             </ScaleTouchable>
             <ScaleTouchable
@@ -588,9 +824,30 @@ function MusicApp() {
           <BlurView tint="dark" intensity={48} style={styles.lyricsBox}>
             <View style={styles.lyricsHeader}>
               <Text style={styles.lyricsHeading}>LYRICS</Text>
-              <ScaleTouchable style={styles.lyricsSearchPill} onPress={openLyricSearch}>
-                <Text style={styles.lyricsSearchPillText}>Search Lyrics</Text>
-              </ScaleTouchable>
+              <View style={styles.lyricsHeaderActions}>
+                <ScaleTouchable
+                  style={styles.lyricOffsetButton}
+                  onPress={() => nudgeLyricsOffset(-0.5)}
+                  disabled={!currentSong}
+                  accessibilityLabel="Move lyrics 0.5 seconds earlier"
+                >
+                  <Text style={styles.lyricOffsetButtonText}>-0.5s</Text>
+                </ScaleTouchable>
+                <Text style={styles.lyricOffsetValue}>
+                  {currentLyricOffset > 0 ? '+' : ''}{currentLyricOffset.toFixed(1)}s
+                </Text>
+                <ScaleTouchable
+                  style={styles.lyricOffsetButton}
+                  onPress={() => nudgeLyricsOffset(0.5)}
+                  disabled={!currentSong}
+                  accessibilityLabel="Move lyrics 0.5 seconds later"
+                >
+                  <Text style={styles.lyricOffsetButtonText}>+0.5s</Text>
+                </ScaleTouchable>
+                <ScaleTouchable style={styles.lyricsSearchPill} onPress={openLyricSearch}>
+                  <Text style={styles.lyricsSearchPillText}>Search Lyrics</Text>
+                </ScaleTouchable>
+              </View>
             </View>
             {loadingLyrics ? (
               <ActivityIndicator color="#F5F7FA" />
@@ -614,7 +871,10 @@ function MusicApp() {
                     active={index === activeLineIndex}
                     past={index < activeLineIndex}
                     upcoming={index > activeLineIndex}
-                    onPress={() => player.seekTo(item.time)}
+                    onPress={() => {
+                      const target = item.time - currentLyricOffset;
+                      player.seekTo(Math.max(0, duration > 0 ? Math.min(duration, target) : target));
+                    }}
                   />
                 )}
               />
@@ -768,13 +1028,22 @@ function MusicApp() {
       />
       <EditMetadataModal
         visible={editMetaOpen}
-        onClose={() => setEditMetaOpen(false)}
+        onClose={() => {
+          metadataAiRequestRef.current += 1;
+          setLoadingMetadataAi(false);
+          setEditMetaOpen(false);
+        }}
         onRequestClose={closeTopmostSurface}
         title={editTitle}
         setTitle={setEditTitle}
         artist={editArtist}
         setArtist={setEditArtist}
+        albumName={editAlbumName}
+        setAlbumName={setEditAlbumName}
         onSave={saveTrackMeta}
+        onAutoFill={autoFillTrackMetadata}
+        aiLoading={loadingMetadataAi}
+        aiError={editMetaError}
       />
     </View>
   );

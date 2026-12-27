@@ -10,7 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScaleTouchable from './ScaleTouchable';
 import styles from '../theme/liquidGlassStyles';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 export default function LyricsSearchModal({
   visible,

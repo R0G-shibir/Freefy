@@ -16,7 +16,7 @@ export default StyleSheet.create({
   },
   headerIconButton: {
     width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
-    padding: 8, backgroundColor: 'rgba(255,255,255,0.06)',
+    padding: 0, backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
   },
   headerTrackLabel: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -53,7 +53,15 @@ export default StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: 4, flexShrink: 0,
   },
+  lyricsHeaderActions: { flexDirection: 'row', alignItems: 'center', columnGap: 4 },
   lyricsHeading: { color: 'rgba(245,247,250,0.86)', fontSize: 11, fontWeight: '900', letterSpacing: 1.2 },
+  lyricOffsetButton: {
+    height: 25, minWidth: 42, borderRadius: 13, paddingHorizontal: 5,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
+  },
+  lyricOffsetButtonText: { color: 'rgba(245,247,250,0.78)', fontSize: 9, fontWeight: '800' },
+  lyricOffsetValue: { minWidth: 32, color: '#64D2FF', fontSize: 9, fontWeight: '800', textAlign: 'center' },
   lyricsSearchPill: {
     height: 25, borderRadius: 13, paddingHorizontal: 10,
     alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)',
@@ -325,6 +333,14 @@ export default StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.24)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
     color: '#F5F7FA', fontSize: 13,
   },
+  metaAutoFillButton: {
+    minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    columnGap: 8, borderRadius: 14, marginBottom: 8,
+    backgroundColor: 'rgba(100,210,255,0.10)', borderWidth: 1, borderColor: 'rgba(100,210,255,0.38)',
+  },
+  metaAutoFillButtonDisabled: { opacity: 0.7 },
+  metaAutoFillText: { color: '#64D2FF', fontSize: 12, fontWeight: '800' },
+  metaAiError: { color: '#FF8A8A', fontSize: 11, marginBottom: 8 },
   metaModalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 },
   metaCancelButton: {
     height: 38, borderRadius: 19, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center',

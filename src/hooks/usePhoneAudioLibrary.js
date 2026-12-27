@@ -12,7 +12,12 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
   const getDisplayTrack = useCallback((track) => {
     const meta = trackMeta?.[track.id];
     return meta
-      ? { ...track, title: meta.title || track.title, artist: meta.artist || track.artist }
+      ? {
+        ...track,
+        title: meta.title || track.title,
+        artist: meta.artist || track.artist,
+        albumName: meta.albumName || track.albumName,
+      }
       : track;
   }, [trackMeta]);
 
@@ -52,10 +57,12 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
           const title = cleanPhoneTrackName(asset.filename);
           found.set(asset.id, {
             id: asset.id,
+            filename: asset.filename,
             title,
             artist: 'Phone storage',
             query: title,
             uri: asset.uri,
+            duration: asset.duration || 0,
             modifiedAt: asset.modificationTime || 0,
             addedAt: asset.creationTime || 0,
             phoneAsset: true,

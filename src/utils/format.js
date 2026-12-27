@@ -6,6 +6,10 @@ export function cleanPhoneTrackName(filename) {
     .trim() || 'Phone track';
 }
 
+export function formatTrackQuery(track) {
+  return [track?.title, track?.artist].filter(Boolean).join(' ').trim();
+}
+
 export function timestampValue(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   if (typeof value === 'string') {
