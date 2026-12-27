@@ -1,8 +1,8 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import ScaleTouchable from './ScaleTouchable';
+import LiquidGlassSurface from './LiquidGlassSurface';
 import styles from '../theme/liquidGlassStyles';
 
 export default function TrackOptionsSheet({
@@ -25,11 +25,7 @@ export default function TrackOptionsSheet({
           onPress={onClose}
           accessibilityLabel="Close track options"
         />
-        <BlurView
-          tint="dark"
-          intensity={58}
-          style={[styles.optionsSheet, { paddingBottom: Math.max(bottomInset, 20) }]}
-        >
+        <LiquidGlassSurface style={[styles.optionsSheet, { paddingBottom: Math.max(bottomInset, 20) }]}>
           <View style={styles.sheetHandle} />
           <Text style={styles.optionsTrackTitle} numberOfLines={1}>{track?.title || 'Local Tracks'}</Text>
           <Text style={styles.optionsTrackArtist} numberOfLines={1}>{track?.artist || 'Phone storage'}</Text>
@@ -44,7 +40,7 @@ export default function TrackOptionsSheet({
           <ScaleTouchable style={styles.sheetCancelButton} onPress={onClose}>
             <Text style={styles.sheetCancelText}>Cancel</Text>
           </ScaleTouchable>
-        </BlurView>
+        </LiquidGlassSurface>
       </View>
     </Modal>
   );

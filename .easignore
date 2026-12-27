@@ -1,0 +1,28 @@
+# Keep the Git ignore rules in sync for EAS uploads.
+.git
+node_modules
+.expo
+dist
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env*
+!.env.example
+*.tsbuildinfo
+
+# EAS runs Expo prebuild from app.json; this local native project has a stale
+# applicationId and must not override com.fuad.musicplayer in cloud builds.
+android
+ios

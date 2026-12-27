@@ -46,7 +46,7 @@ export default StyleSheet.create({
   lyricsBox: {
     flex: 1, minHeight: 120, borderRadius: 24, overflow: 'hidden',
     paddingHorizontal: 16, paddingTop: 13, paddingBottom: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1,
+    backgroundColor: 'rgba(15,20,25,0.84)', borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.17)', marginTop: 5, marginBottom: 8,
   },
   lyricsHeader: {
@@ -166,7 +166,7 @@ export default StyleSheet.create({
   trackListContent: { paddingBottom: 16 },
   miniPlayer: {
     height: 60, flexShrink: 0, justifyContent: 'center', paddingHorizontal: 8, marginTop: 7,
-    borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1,
+    borderRadius: 20, backgroundColor: 'rgba(15,20,25,0.90)', borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)', overflow: 'hidden',
   },
   miniPlayerTopRow: { flexDirection: 'row', alignItems: 'center', height: 56 },
@@ -297,7 +297,7 @@ export default StyleSheet.create({
   optionsBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.70)' },
   optionsSheet: {
     paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, borderTopLeftRadius: 26,
-    borderTopRightRadius: 26, backgroundColor: 'rgba(255,255,255,0.07)',
+    borderTopRightRadius: 26, backgroundColor: 'rgba(15,20,25,0.96)',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', overflow: 'hidden',
   },
   sheetHandle: {
@@ -325,7 +325,7 @@ export default StyleSheet.create({
   },
   metaModalCard: {
     width: '100%', maxWidth: 420, borderRadius: 24, overflow: 'hidden', padding: 16,
-    backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.20)',
+    backgroundColor: 'rgba(15,20,25,0.96)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.20)',
   },
   metaModalTitle: { color: '#F5F7FA', fontSize: 18, fontWeight: '900', marginBottom: 12 },
   metaInput: {

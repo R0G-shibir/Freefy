@@ -10,9 +10,9 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { BlurView } from 'expo-blur';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import ScaleTouchable from './src/components/ScaleTouchable';
+import LiquidGlassSurface from './src/components/LiquidGlassSurface';
 import AnimatedLyricLine from './src/components/AnimatedLyricLine';
 import LibraryModal from './src/components/LibraryModal';
 import LyricsSearchModal from './src/components/LyricsSearchModal';
@@ -821,7 +821,7 @@ function MusicApp() {
             </ScaleTouchable>
           </View>
 
-          <BlurView tint="dark" intensity={48} style={styles.lyricsBox}>
+          <LiquidGlassSurface style={styles.lyricsBox}>
             <View style={styles.lyricsHeader}>
               <Text style={styles.lyricsHeading}>LYRICS</Text>
               <View style={styles.lyricsHeaderActions}>
@@ -893,7 +893,7 @@ function MusicApp() {
                 {lyricError || 'Lyrics will appear here'}
               </Text>
             )}
-          </BlurView>
+          </LiquidGlassSurface>
 
           <View style={styles.bottomControls}>
             <View

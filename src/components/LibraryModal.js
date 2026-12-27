@@ -13,9 +13,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BlurView } from 'expo-blur';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import ScaleTouchable from './ScaleTouchable';
+import LiquidGlassSurface from './LiquidGlassSurface';
 import styles from '../theme/liquidGlassStyles';
 
 const FALLBACK_ARTWORK = require('../../assets/images/artwork-fallback.png');
@@ -158,7 +158,7 @@ export default function LibraryModal({
             }}
             ListEmptyComponent={<Text style={styles.drawerEmpty}>No matching tracks</Text>}
           />
-          <BlurView tint="dark" intensity={52} style={styles.miniPlayer}>
+          <LiquidGlassSurface style={styles.miniPlayer}>
             <View style={styles.miniPlayerTopRow}>
               <ScaleTouchable style={styles.miniPlayerMain} onPress={onClose}>
                 <View style={styles.miniArtwork}>
@@ -186,7 +186,7 @@ export default function LibraryModal({
             <View style={styles.miniProgressTrack}>
               <Animated.View style={[styles.miniProgressFill, { width: progressWidth }]} />
             </View>
-          </BlurView>
+          </LiquidGlassSurface>
         </View>
       </SafeAreaView>
     </Modal>

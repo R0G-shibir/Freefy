@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Modal, Text, TextInput, View } from 'react-native';
-import { BlurView } from 'expo-blur';
 import ScaleTouchable from './ScaleTouchable';
+import LiquidGlassSurface from './LiquidGlassSurface';
 import styles from '../theme/liquidGlassStyles';
 
 export default function EditMetadataModal({
@@ -22,7 +22,7 @@ export default function EditMetadataModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onRequestClose}>
       <View style={styles.metaModalBackdrop}>
-        <BlurView tint="dark" intensity={60} style={styles.metaModalCard}>
+        <LiquidGlassSurface style={styles.metaModalCard}>
           <Text style={styles.metaModalTitle}>Edit Track Details</Text>
           <TextInput
             value={title}
@@ -65,7 +65,7 @@ export default function EditMetadataModal({
               <Text style={styles.metaSaveText}>Save</Text>
             </ScaleTouchable>
           </View>
-        </BlurView>
+        </LiquidGlassSurface>
       </View>
     </Modal>
   );
