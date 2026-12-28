@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { cleanPhoneTrackName, timestampValue } from '../utils/format';
 
@@ -7,6 +7,7 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
   const [phoneScanStatus, setPhoneScanStatus] = useState('');
   const [trackQuery, setTrackQuery] = useState('');
   const [trackSort, setTrackSort] = useState('Default');
+  const scanRequestRef = useRef(0);
   const allTracks = useMemo(() => [...phoneTracks], [phoneTracks]);
 
   const getDisplayTrack = useCallback((track) => {
@@ -22,18 +23,23 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
   }, [trackMeta]);
 
   const scanPhoneAudio = useCallback(async () => {
+    const requestId = ++scanRequestRef.current;
     setPhoneScanStatus('Scanning...');
     try {
       let permission = await MediaLibrary.getPermissionsAsync(false, ['audio']);
+      if (requestId !== scanRequestRef.current) return;
       if (!permission.granted && permission.canAskAgain) {
         permission = await MediaLibrary.requestPermissionsAsync(false, ['audio']);
+        if (requestId !== scanRequestRef.current) return;
       }
       if (!permission.granted) {
         console.warn('Phone audio permission was not granted:', {
           status: permission.status,
           canAskAgain: permission.canAskAgain,
         });
-        setPhoneScanStatus(permission.canAskAgain ? 'Permission needed' : 'Blocked in Settings');
+        if (requestId === scanRequestRef.current) {
+          setPhoneScanStatus(permission.canAskAgain ? 'Permission needed' : 'Blocked in Settings');
+        }
         return;
       }
 
@@ -48,6 +54,7 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
           mediaType: MediaLibrary.MediaType.audio,
           sortBy: [MediaLibrary.SortBy.modificationTime],
         });
+        if (requestId !== scanRequestRef.current) return;
         pageNumber += 1;
         for (const asset of page.assets) {
           if (!asset.uri) {
@@ -75,11 +82,13 @@ export default function usePhoneAudioLibrary({ trackMeta, playHistory }) {
         after = hasNextPage ? page.endCursor : undefined;
       }
 
+      if (requestId !== scanRequestRef.current) return;
       const uniqueTracks = [...found.values()];
       setPhoneTracks(uniqueTracks);
       setPhoneScanStatus(uniqueTracks.length ? `${uniqueTracks.length} found` : 'No audio found');
     } catch (error) {
       console.warn('Phone audio scan failed:', error);
+      if (requestId !== scanRequestRef.current) return;
       const message = error instanceof Error ? error.message : String(error);
       setPhoneScanStatus(`Scan failed: ${message.slice(0, 80) || 'Unknown error'}`);
     }

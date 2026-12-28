@@ -3,6 +3,7 @@ const API_KEY = process.env.EXPO_PUBLIC_AI_METADATA_API_KEY?.trim();
 const MODEL = process.env.EXPO_PUBLIC_AI_METADATA_MODEL?.trim();
 
 export const AI_METADATA_BATCH_SIZE = 5;
+const REQUEST_TIMEOUT_MS = 30000;
 
 function cleanMetadataValue(value) {
   return String(value || '')
@@ -22,6 +23,38 @@ export function isAiMetadataConfigured() {
   return Boolean(API_URL && MODEL);
 }
 
+export function getAiMetadataConfigStatus() {
+  let apiHost = null;
+  let looksLikeChatCompletionsEndpoint = false;
+  if (API_URL) {
+    try {
+      const endpoint = new URL(API_URL);
+      apiHost = endpoint.host;
+      looksLikeChatCompletionsEndpoint = /\/chat\/completions\/?$/.test(endpoint.pathname);
+    } catch {
+      apiHost = 'invalid URL';
+    }
+  }
+  return {
+    configured: isAiMetadataConfigured(),
+    hasApiUrl: Boolean(API_URL),
+    hasModel: Boolean(MODEL),
+    hasApiKey: Boolean(API_KEY),
+    apiHost,
+    looksLikeChatCompletionsEndpoint,
+  };
+}
+
+function safeErrorDetail(value) {
+  const detail = String(value || '').trim();
+  if (!detail) return '';
+  return detail
+    .replace(API_KEY || '\u0000', '[redacted]')
+    .replace(/Bearer\s+[^\s"',}]+/gi, 'Bearer [redacted]')
+    .replace(/https?:\/\/[^\s"',}]+/gi, '[redacted URL]')
+    .slice(0, 240);
+}
+
 export async function fetchAiMetadataBatch(tracks) {
   if (!API_URL || !MODEL) {
     throw new Error(
@@ -38,8 +71,24 @@ export async function fetchAiMetadataBatch(tracks) {
     filename: track.filename || track.title || '',
     titleHint: track.title || '',
   }));
-  const response = await fetch(API_URL, {
+  let endpoint;
+  try {
+    endpoint = new URL(API_URL);
+  } catch {
+    throw new Error('AI metadata API URL is invalid. Configure a full Chat Completions endpoint URL.');
+  }
+  if (endpoint.protocol !== 'https:') {
+    throw new Error('AI metadata API URL must use HTTPS to protect requests and credentials.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let response;
+  let responseBody;
+  try {
+    response = await fetch(API_URL, {
     method: 'POST',
+    signal: controller.signal,
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
@@ -87,15 +136,48 @@ export async function fetchAiMetadataBatch(tracks) {
         },
       ],
     }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`AI metadata API returned HTTP ${response.status}.`);
+    });
+    responseBody = await response.text();
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`AI metadata request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds.`);
+    }
+    throw new Error(`AI metadata request failed: ${safeErrorDetail(error?.message) || 'Network error.'}`);
+  } finally {
+    clearTimeout(timeout);
   }
-  const completion = await response.json();
+
+  console.info('AI metadata API response received.', {
+    status: response.status,
+    ok: response.ok,
+    batchSize: tracks.length,
+    apiHost: endpoint.host,
+  });
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errorPayload = JSON.parse(responseBody);
+      detail = errorPayload?.error?.message || errorPayload?.message || '';
+    } catch {
+      detail = responseBody;
+    }
+    const safeDetail = safeErrorDetail(detail);
+    throw new Error(
+      `AI metadata API returned HTTP ${response.status}${response.status === 429 ? ' (rate limited)' : ''}${safeDetail ? `: ${safeDetail}` : '.'}`
+    );
+  }
+  let completion;
+  try {
+    completion = JSON.parse(responseBody);
+  } catch {
+    throw new Error(`AI metadata API returned invalid response JSON (HTTP ${response.status}).`);
+  }
   const content = completion?.choices?.[0]?.message?.content;
   if (typeof content !== 'string') {
-    throw new Error('AI metadata API returned no JSON message content.');
+    const finishReason = completion?.choices?.[0]?.finish_reason;
+    throw new Error(
+      `AI metadata API returned no Chat Completions message content${finishReason ? ` (finish_reason: ${finishReason})` : ''}. Check endpoint and model compatibility.`
+    );
   }
 
   let payload;
@@ -119,6 +201,14 @@ export async function fetchAiMetadataBatch(tracks) {
       title,
       artist,
       albumName: cleanMetadataValue(item.album),
+    });
+  }
+  if (!results.size || results.size < tracks.length) {
+    console.warn('AI metadata response contained missing or invalid requested track records.', {
+      requestedCount: tracks.length,
+      validCount: results.size,
+      returnedCount: payload.tracks.length,
+      apiHost: endpoint.host,
     });
   }
   return results;

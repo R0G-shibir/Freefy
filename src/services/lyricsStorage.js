@@ -4,8 +4,10 @@ export const LYRIC_DIRECTORY = new Directory(Paths.document, 'lyrics');
 export const PLAY_HISTORY_FILE = new File(Paths.document, 'play_history.json');
 export const TRACK_META_FILE = new File(Paths.document, 'track_meta.json');
 export const TRACK_INDEX_FILE = new File(Paths.document, 'indexed_tracks.json');
+export const TRACK_INDEX_FAILURE_FILE = new File(Paths.document, 'failed_track_index.json');
 let metadataWriteQueue = Promise.resolve();
 let indexWriteQueue = Promise.resolve();
+let failedIndexWriteQueue = Promise.resolve();
 
 export async function loadCachedLyrics(track) {
   if (!LYRIC_DIRECTORY.exists) LYRIC_DIRECTORY.create({ idempotent: true });
@@ -237,6 +239,25 @@ export async function saveIndexedTrackIds(indexedIds) {
   })));
   indexWriteQueue = write.catch((error) => {
     console.warn('Indexed track state save failed:', error);
+  });
+  return write;
+}
+
+export async function loadFailedTrackIds() {
+  const state = await loadJsonFile(TRACK_INDEX_FAILURE_FILE, 'Failed track index state');
+  const failedIds = state?.failedIds;
+  return failedIds && typeof failedIds === 'object' && !Array.isArray(failedIds)
+    ? failedIds
+    : {};
+}
+
+export async function saveFailedTrackIds(failedIds) {
+  const write = failedIndexWriteQueue.then(() => TRACK_INDEX_FAILURE_FILE.write(JSON.stringify({
+    version: 1,
+    failedIds,
+  })));
+  failedIndexWriteQueue = write.catch((error) => {
+    console.warn('Failed track index state save failed:', error);
   });
   return write;
 }

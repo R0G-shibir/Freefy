@@ -22,10 +22,12 @@ import usePhoneAudioLibrary from './src/hooks/usePhoneAudioLibrary';
 import {
   fetchAndCacheLyrics,
   loadCachedLyrics,
+  loadFailedTrackIds,
   loadIndexedTrackIds,
   loadJsonFile,
   PLAY_HISTORY_FILE,
   saveIndexedTrackIds,
+  saveFailedTrackIds,
   saveLyricsToCache,
   savePlayHistory,
   saveTrackMetadata,
@@ -35,13 +37,15 @@ import {
 import {
   AI_METADATA_BATCH_SIZE,
   fetchAiMetadataBatch,
-  isAiMetadataConfigured,
+  getAiMetadataConfigStatus,
 } from './src/services/metadataEnrichment';
 import { writeTrackTags } from './src/services/trackTagWriter';
 import { formatTime, formatTrackQuery, parseLRC } from './src/utils/format';
 import styles from './src/theme/liquidGlassStyles';
 
 const FALLBACK_ARTWORK = require('./assets/images/artwork-fallback.png');
+const MAX_METADATA_INDEX_ATTEMPTS = 3;
+const METADATA_RETRY_DELAY_MS = 1000;
 
 function MusicApp() {
   const [currentSong, setCurrentSong] = useState(null);
@@ -75,6 +79,7 @@ function MusicApp() {
   const insets = useSafeAreaInsets();
   const lyricsRef = useRef(null);
   const lyricsRequestRef = useRef(0);
+  const manualLyricsRequestRef = useRef(0);
   const shouldAutoPlayRef = useRef(null);
   const finishHandledRef = useRef(false);
   const currentSongRef = useRef(null);
@@ -82,6 +87,7 @@ function MusicApp() {
   const indexedTrackIdsRef = useRef({});
   const metadataIndexQueueRef = useRef(Promise.resolve());
   const metadataIndexingIdsRef = useRef(new Set());
+  const metadataIndexFailuresRef = useRef(new Set());
   const metadataAiRequestRef = useRef(0);
   const playNextQueueRef = useRef([]);
   const advanceRef = useRef(null);
@@ -92,6 +98,8 @@ function MusicApp() {
   const progressAnim = useRef(new Animated.Value(0)).current;
   const player = useAudioPlayer(null, { updateInterval: 100 });
   const status = useAudioPlayerStatus(player);
+  const playerDurationRef = useRef(status?.duration || 0);
+  playerDurationRef.current = status?.duration || 0;
   const {
     allTracks,
     filteredTracks,
@@ -130,8 +138,8 @@ function MusicApp() {
       albumName: track.albumName || metadata.albumName || '',
       duration: Number(track.duration) > 0
         ? Number(track.duration)
-        : isCurrentTrack && Number(status?.duration) > 0
-          ? Number(status.duration)
+        : isCurrentTrack && Number(playerDurationRef.current) > 0
+          ? Number(playerDurationRef.current)
           : 0,
       lyricOffsetSec: Number(metadata.lyricOffsetSec) || 0,
     };
@@ -171,7 +179,7 @@ function MusicApp() {
         setLoadingLyrics(false);
       }
     }
-  }, [clearLyrics, status?.duration]);
+  }, [clearLyrics]);
 
   useEffect(() => {
     let mounted = true;
@@ -179,10 +187,12 @@ function MusicApp() {
       loadJsonFile(TRACK_META_FILE, 'Track metadata'),
       loadJsonFile(PLAY_HISTORY_FILE, 'Play history'),
       loadIndexedTrackIds(),
-    ]).then(([metadata, history, indexedIds]) => {
+      loadFailedTrackIds(),
+    ]).then(([metadata, history, indexedIds, failedIds]) => {
       if (!mounted) return;
       trackMetaRef.current = metadata;
       indexedTrackIdsRef.current = indexedIds;
+      metadataIndexFailuresRef.current = new Set(Object.keys(failedIds));
       setTrackMeta(metadata);
       setPlayHistory(history);
       setMetadataLoaded(true);
@@ -191,66 +201,140 @@ function MusicApp() {
   }, []);
 
   useEffect(() => {
-    if (!metadataLoaded || !isAiMetadataConfigured() || !allTracks.length) return;
+    if (!metadataLoaded) return;
+    const configStatus = getAiMetadataConfigStatus();
+    console.info('AI metadata configuration:', configStatus);
+    if (!configStatus.configured) {
+      console.warn('Automatic AI metadata indexing is disabled: set EXPO_PUBLIC_AI_METADATA_API_URL and EXPO_PUBLIC_AI_METADATA_MODEL in the app build environment.');
+      return;
+    }
+    if (!allTracks.length) {
+      console.info('AI metadata indexing is waiting for the phone audio scan.');
+      return;
+    }
     const newTracks = allTracks.filter((track) => (
       !indexedTrackIdsRef.current[track.id]
       && !metadataIndexingIdsRef.current.has(track.id)
+      && !metadataIndexFailuresRef.current.has(String(track.id))
+      && !trackMetaRef.current[track.id]?.userEdited
     ));
     if (!newTracks.length) return;
+    console.info('Starting automatic AI metadata indexing.', {
+      candidateCount: newTracks.length,
+      batchSize: AI_METADATA_BATCH_SIZE,
+    });
     newTracks.forEach((track) => metadataIndexingIdsRef.current.add(track.id));
 
     const indexBatch = async () => {
       for (let offset = 0; offset < newTracks.length; offset += AI_METADATA_BATCH_SIZE) {
         const batch = newTracks.slice(offset, offset + AI_METADATA_BATCH_SIZE);
-        try {
-          const results = await fetchAiMetadataBatch(batch);
-          if (!results.size) continue;
-
-          const nextMeta = { ...trackMetaRef.current };
-          for (const track of batch) {
-            const suggestion = results.get(track.id);
-            if (!suggestion) continue;
-            const existing = nextMeta[track.id] || {};
-            if (existing.userEdited) continue;
-            nextMeta[track.id] = {
-              ...existing,
-              title: existing.title || suggestion.title,
-              artist: existing.artist || suggestion.artist,
-              albumName: existing.albumName || suggestion.albumName,
-            };
-          }
-          await saveTrackMetadata(nextMeta);
-          trackMetaRef.current = nextMeta;
-          setTrackMeta(nextMeta);
-          for (const track of batch) {
-            const metadata = results.has(track.id) ? nextMeta[track.id] : null;
-            if (metadata) {
-              await writeTrackTags(track, metadata).catch((error) => {
-                console.warn('Best-effort audio tag update failed:', error);
+        let pendingTracks = batch;
+        for (let attempt = 1; pendingTracks.length && attempt <= MAX_METADATA_INDEX_ATTEMPTS; attempt += 1) {
+          console.info('Requesting AI metadata batch.', {
+            batchNumber: Math.floor(offset / AI_METADATA_BATCH_SIZE) + 1,
+            batchSize: pendingTracks.length,
+            attempt,
+            maxAttempts: MAX_METADATA_INDEX_ATTEMPTS,
+          });
+          let retryTracks = pendingTracks;
+          try {
+            const results = await fetchAiMetadataBatch(pendingTracks);
+            const completedTracks = pendingTracks.filter((track) => results.has(String(track.id)));
+            retryTracks = pendingTracks.filter((track) => !results.has(String(track.id)));
+            console.info('AI metadata batch response received.', {
+              requestedCount: pendingTracks.length,
+              validCount: results.size,
+              missingCount: retryTracks.length,
+            });
+            if (!results.size) {
+              console.warn('AI metadata batch returned an empty results map.', {
+                batchSize: pendingTracks.length,
+                attempt,
               });
-              refreshLyricsForMetadata(
-                { ...track, ...metadata },
-                currentSongRef.current?.id === track.id
-              ).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
             }
+
+            if (completedTracks.length) {
+              const nextMeta = { ...trackMetaRef.current };
+              let metadataChanged = false;
+              for (const track of completedTracks) {
+                const suggestion = results.get(String(track.id));
+                const existing = nextMeta[track.id] || {};
+                if (!suggestion || existing.userEdited) continue;
+                nextMeta[track.id] = {
+                  ...existing,
+                  title: existing.title || suggestion.title,
+                  artist: existing.artist || suggestion.artist,
+                  albumName: existing.albumName || suggestion.albumName,
+                };
+                metadataChanged = true;
+              }
+              if (metadataChanged) {
+                await saveTrackMetadata(nextMeta);
+                trackMetaRef.current = nextMeta;
+                setTrackMeta(nextMeta);
+              }
+              for (const track of completedTracks) {
+                const metadata = nextMeta[track.id];
+                if (!metadata || metadata.userEdited) continue;
+                await writeTrackTags(track, metadata).catch((error) => {
+                  console.warn('Best-effort audio tag update failed:', error);
+                });
+                refreshLyricsForMetadata(
+                  { ...track, ...metadata },
+                  currentSongRef.current?.id === track.id
+                ).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
+              }
+
+              const nextIndexedIds = { ...indexedTrackIdsRef.current };
+              for (const track of completedTracks) {
+                nextIndexedIds[String(track.id)] = new Date().toISOString();
+              }
+              await saveIndexedTrackIds(nextIndexedIds);
+              indexedTrackIdsRef.current = nextIndexedIds;
+              completedTracks.forEach((track) => {
+                metadataIndexFailuresRef.current.delete(String(track.id));
+              });
+            }
+          } catch (error) {
+            retryTracks = pendingTracks;
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn('Incremental AI metadata indexing failed.', {
+              batchSize: pendingTracks.length,
+              attempt,
+              error: message,
+            });
           }
 
-          const nextIndexedIds = { ...indexedTrackIdsRef.current };
-          for (const id of results.keys()) {
-            nextIndexedIds[id] = new Date().toISOString();
+          if (retryTracks.length && attempt < MAX_METADATA_INDEX_ATTEMPTS) {
+            console.warn('AI metadata batch was partial or unsuccessful; retrying only unindexed tracks.', {
+              trackIds: retryTracks.map((track) => String(track.id)),
+              nextAttempt: attempt + 1,
+            });
+            pendingTracks = retryTracks;
+            await new Promise((resolve) => setTimeout(resolve, METADATA_RETRY_DELAY_MS * attempt));
+          } else {
+            if (retryTracks.length) {
+              retryTracks.forEach((track) => metadataIndexFailuresRef.current.add(String(track.id)));
+              await saveFailedTrackIds(Object.fromEntries(
+                [...metadataIndexFailuresRef.current].map((id) => [id, new Date().toISOString()])
+              )).catch((error) => {
+                console.warn('Could not persist AI metadata retry state:', error);
+              });
+              console.warn('AI metadata retries exhausted; tracks remain unindexed and can be retried after a library rescan.', {
+                failedCount: retryTracks.length,
+                maxAttempts: MAX_METADATA_INDEX_ATTEMPTS,
+              });
+            }
+            pendingTracks = [];
           }
-          await saveIndexedTrackIds(nextIndexedIds);
-          indexedTrackIdsRef.current = nextIndexedIds;
-        } catch (error) {
-          console.warn('Incremental AI metadata indexing failed:', error);
-        } finally {
-          batch.forEach((track) => metadataIndexingIdsRef.current.delete(track.id));
         }
+        batch.forEach((track) => metadataIndexingIdsRef.current.delete(track.id));
       }
     };
 
     const queuedIndex = metadataIndexQueueRef.current.then(indexBatch);
     metadataIndexQueueRef.current = queuedIndex.catch((error) => {
+      newTracks.forEach((track) => metadataIndexingIdsRef.current.delete(track.id));
       console.warn('AI metadata indexing queue failed:', error);
     });
   }, [allTracks, metadataLoaded, refreshLyricsForMetadata]);
@@ -298,7 +382,9 @@ function MusicApp() {
   };
 
   const closeLyricSearch = useCallback(() => {
+    manualLyricsRequestRef.current += 1;
     setSearchLyricsOpen(false);
+    setSearchingLyrics(false);
     setManualResults([]);
     setPastedLyrics('');
   }, []);
@@ -307,6 +393,15 @@ function MusicApp() {
     setTrackQuery('');
     setTracksOpen(true);
   }, [setTrackQuery]);
+
+  const retryMetadataIndexing = useCallback(async () => {
+    metadataIndexFailuresRef.current.clear();
+    console.info('Retrying previously failed AI metadata tracks after a manual library rescan.');
+    await saveFailedTrackIds({}).catch((error) => {
+      console.warn('Could not clear persisted AI metadata retry state:', error);
+    });
+    await scanPhoneAudio();
+  }, [scanPhoneAudio]);
 
   const openLyricSearch = () => {
     if (!currentSong) return;
@@ -358,9 +453,9 @@ function MusicApp() {
 
     const display = getDisplayTrack(currentSong);
     const nextMeta = {
-      ...trackMeta,
+      ...trackMetaRef.current,
       [currentSong.id]: {
-        ...(trackMeta[currentSong.id] || {}),
+        ...(trackMetaRef.current[currentSong.id] || {}),
         title: title || display.title,
         artist: artist || display.artist,
         albumName: album || display.albumName || '',
@@ -381,6 +476,12 @@ function MusicApp() {
     } : song);
     setAlbumName(nextAlbum);
     setEditMetaError('');
+    refreshLyricsForMetadata({
+      ...currentSong,
+      title: nextTitle,
+      artist: nextArtist,
+      albumName: nextAlbum,
+    }, true).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
     try {
       await saveTrackMetadata(nextMeta);
       writeTrackTags(currentSong, {
@@ -403,28 +504,24 @@ function MusicApp() {
       filename: currentSong.filename || currentSong.title,
     };
     const requestId = ++metadataAiRequestRef.current;
+    console.info('Starting manual AI metadata autofill.', { trackId: track.id });
     setLoadingMetadataAi(true);
     setEditMetaError('');
     try {
       const results = await fetchAiMetadataBatch([track]);
-      const suggestion = results.get(track.id);
+      const suggestion = results.get(String(track.id));
       if (!suggestion) throw new Error('AI did not return valid metadata for this track.');
       if (requestId !== metadataAiRequestRef.current) return;
       setEditTitle(suggestion.title);
       setEditArtist(suggestion.artist);
       setEditAlbumName(suggestion.albumName);
-      refreshLyricsForMetadata({
-        ...currentSong,
-        title: suggestion.title,
-        artist: suggestion.artist,
-        albumName: suggestion.albumName,
-        duration: Number(currentSong.duration) > 0
-          ? currentSong.duration
-          : status?.duration || 0,
-      }, true).catch((error) => console.warn('Metadata-driven lyrics lookup failed:', error));
     } catch (error) {
       if (requestId === metadataAiRequestRef.current) {
         const message = error instanceof Error ? error.message : String(error);
+        console.warn('Manual AI metadata autofill failed.', {
+          trackId: track.id,
+          error: message,
+        });
         setEditMetaError(message || 'AI metadata lookup failed. Please try again.');
       }
     } finally {
@@ -435,20 +532,33 @@ function MusicApp() {
   const searchLyrics = async () => {
     const query = manualQuery.trim();
     if (!query || !currentSong) return;
+    const track = currentSong;
+    const requestId = ++manualLyricsRequestRef.current;
     setSearchingLyrics(true);
     setManualResults([]);
     setLyricError('');
     try {
-      const result = await searchLyricsManually(query, currentSong);
+      const result = await searchLyricsManually(query, track);
+      if (requestId !== manualLyricsRequestRef.current
+        || currentSongRef.current?.id !== track.id) return;
       setManualResults(result.matches);
       setLyricError(result.error);
+    } catch (error) {
+      console.warn('Manual lyrics search failed:', error);
+      if (requestId === manualLyricsRequestRef.current
+        && currentSongRef.current?.id === track.id) {
+        setLyricError('Lyrics search failed. Check your network connection and try again.');
+      }
     } finally {
-      setSearchingLyrics(false);
+      if (requestId === manualLyricsRequestRef.current) setSearchingLyrics(false);
     }
   };
 
   const selectManualLyrics = async (match) => {
     if (!currentSong) return;
+    const track = currentSong;
+    const requestId = ++manualLyricsRequestRef.current;
+    setSearchingLyrics(false);
     const lyrics = {
       syncedLyrics: match.syncedLyrics || null,
       plainLyrics: match.plainLyrics || null,
@@ -458,12 +568,21 @@ function MusicApp() {
       setLyricError('The selected result has neither synced nor plain lyrics.');
       return;
     }
-    await saveLyricsToCache(currentSong, {
-      ...lyrics,
-      trackName: match.trackName || currentSong.title,
-      artistName: match.artistName || currentSong.artist,
-      albumName: match.albumName?.trim() || '',
-    });
+    try {
+      await saveLyricsToCache(track, {
+        ...lyrics,
+        trackName: match.trackName || track.title,
+        artistName: match.artistName || track.artist,
+        albumName: match.albumName?.trim() || '',
+      });
+    } catch (error) {
+      console.warn('Selected lyrics could not be saved:', error);
+      if (requestId === manualLyricsRequestRef.current) {
+        setLyricError('Could not save lyrics offline. Please try again.');
+      }
+      return;
+    }
+    if (requestId !== manualLyricsRequestRef.current || currentSongRef.current?.id !== track.id) return;
     applyLyrics(lyrics);
     setLyricSource('Saved Offline');
     closeLyricSearch();
@@ -472,6 +591,9 @@ function MusicApp() {
 
   const savePastedLyrics = async () => {
     if (!currentSong) return;
+    const track = currentSong;
+    const requestId = ++manualLyricsRequestRef.current;
+    setSearchingLyrics(false);
     const text = pastedLyrics.trim();
     if (!text) {
       setLyricError('Paste or enter lyrics before saving.');
@@ -482,11 +604,20 @@ function MusicApp() {
     const payload = {
       syncedLyrics: hasSyncedLines ? text : null,
       plainLyrics: hasSyncedLines ? null : text,
-      trackName: currentSong.title,
-      artistName: currentSong.artist,
+      trackName: track.title,
+      artistName: track.artist,
       albumName: albumName?.trim() || '',
     };
-    await saveLyricsToCache(currentSong, payload);
+    try {
+      await saveLyricsToCache(track, payload);
+    } catch (error) {
+      console.warn('Pasted lyrics could not be saved:', error);
+      if (requestId === manualLyricsRequestRef.current) {
+        setLyricError('Could not save lyrics offline. Please try again.');
+      }
+      return;
+    }
+    if (requestId !== manualLyricsRequestRef.current || currentSongRef.current?.id !== track.id) return;
     applyLyrics(payload);
     setLyricSource('Saved Offline');
     setLyricError('');
@@ -494,6 +625,7 @@ function MusicApp() {
   };
 
   const handleSelectSong = async (song) => {
+    manualLyricsRequestRef.current += 1;
     const displaySong = {
       ...song,
       ...getDisplayTrack(song),
@@ -983,7 +1115,7 @@ function MusicApp() {
         trackQuery={trackQuery}
         setTrackQuery={setTrackQuery}
         phoneScanStatus={phoneScanStatus}
-        scanPhoneAudio={scanPhoneAudio}
+        scanPhoneAudio={retryMetadataIndexing}
         trackSort={trackSort}
         setTrackSort={setTrackSort}
         filteredTracks={filteredTracks}
